@@ -341,6 +341,18 @@ static int runTests()
         }
 
        #if ! JUCE_MAC
+        // A path outside the system's code page reaches the helper intact.
+        {
+            const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                    .getChildFile (juce::String::fromUTF8 ("ST Split \xe3\x83\x86\xe3\x82\xb9\xe3\x83\x88"));
+            const auto copy = folder.getChildFile (testVst3().getFileName());
+            check (testVst3().copyDirectoryTo (copy), "test bundle copied to a folder with Japanese characters");
+            juce::KnownPluginList list;
+            list.setCustomScanner (PluginCatalog::makeOutOfProcessScanner());
+            check (scan (copy, list) == 1, "... and scanned there");
+            folder.deleteRecursively();
+        }
+
         // The whole scan as the plug-in runs it: background thread, one helper per bundle, results in the list.
         {
             PluginCatalog::setSearchPath (juce::FileSearchPath (STSPLIT_FIXTURES));

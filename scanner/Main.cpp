@@ -11,6 +11,7 @@
 
 #if JUCE_WINDOWS
  #include <windows.h>
+ #include <shellapi.h>
 #endif
 
 int main (int argc, char* argv[])
@@ -19,7 +20,13 @@ int main (int argc, char* argv[])
     // Paths in full Unicode (argv is in the system's code page), and a plug-in that crashes must end this process at
     // once: no error dialog that waits for a click.
     juce::ignoreUnused (argc, argv);
-    const auto args = juce::JUCEApplicationBase::getCommandLineParameterArray();
+    juce::StringArray args;   // (JUCE's getCommandLineParameterArray() is empty in a console program on Windows)
+    int count = 0;
+    if (auto** wide = CommandLineToArgvW (GetCommandLineW(), &count))
+    {
+        for (int i = 1; i < count; ++i) args.add (juce::String (wide[i]));
+        LocalFree (wide);
+    }
     SetErrorMode (SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
    #else
     const juce::StringArray args (argv + 1, argc - 1);
