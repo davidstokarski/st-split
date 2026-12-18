@@ -2,14 +2,17 @@
 
 Split a track at any frequency and run **your own plug-ins** on each side: a compressor on everything below
 400 Hz, a distortion on everything above it, any Audio Unit or VST3 you own. VST3 and AU for macOS
-(Apple Silicon + Intel). Built on [st-shell](https://github.com/davidstokarski/st-shell).
+(Apple Silicon + Intel), VST3 for Windows. Built on [st-shell](https://github.com/davidstokarski/st-shell).
 
 ![ST Split](docs/screenshot.png)
 
 ## Download
 
 **[⬇ Download ST Split for macOS (VST3 + AU)](https://github.com/davidstokarski/st-split/releases/latest/download/ST-Split-macOS.zip)**
+· **[⬇ Download ST Split for Windows (VST3)](https://github.com/davidstokarski/st-split/releases/latest/download/ST-Split-Windows.zip)**
 — or pick a version on the [Releases page](https://github.com/davidstokarski/st-split/releases).
+
+On macOS:
 
 1. Copy `ST Split.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `ST Split.component` to `~/Library/Audio/Plug-Ins/Components/`
 2. The builds are ad-hoc signed (not notarised). If macOS blocks them, run once:
@@ -17,6 +20,9 @@ Split a track at any frequency and run **your own plug-ins** on each side: a com
    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"ST Split.vst3" ~/Library/Audio/Plug-Ins/Components/"ST Split.component"
    ```
 3. Restart your DAW.
+
+On Windows (64-bit, VST3), extract the zip and run `Install.cmd`, or copy `ST Split.vst3` to
+`C:\Program Files\Common Files\VST3\`. The builds aren't code-signed yet: if Windows warns you, choose More info, then Run anyway.
 
 ## Features
 
