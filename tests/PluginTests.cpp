@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "ui/PluginBrowser.h"
+#include <st_shell/testing/st_test_app.h>
 
 using namespace stsplit;
 
@@ -682,7 +683,7 @@ int main (int argc, char** argv)
     {
         snapshotDir = juce::File (args[args.indexOf ("--snapshot") + 1]);
         juce::JUCEApplicationBase::createInstance = &createSnapshotApp;
-        return juce::JUCEApplicationBase::main (argc, (const char**) argv);
+        return st::runTestApp (argc, argv);
     }
     return runTests();
 }
