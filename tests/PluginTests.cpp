@@ -1,4 +1,5 @@
-// Whole-plugin tests (engine alignment, hosting Apple's built-in Audio Units, state, stress) and editor snapshots.
+// Whole-plugin tests (engine alignment, hosting, state, stress) and editor snapshots.
+// Hosts Apple's built-in Audio Units on macOS and the little VST3s of fixture/ elsewhere.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "ui/PluginBrowser.h"
@@ -190,12 +191,44 @@ void engineTests()
     }
 }
 
-std::optional<juce::PluginDescription> findAppleAU (const juce::String& subtype)
+#if JUCE_MAC
+/** One of Apple's Audio Units by subtype: "nbeq", "lmtr" (has latency), "dist", "dely". */
+std::optional<juce::PluginDescription> findTestEffect (const juce::String& subtype)
 {
     for (auto& d : listAudioUnitEffects())
         if (d.fileOrIdentifier.endsWith ("," + subtype + ",appl")) return d;
     return std::nullopt;
 }
+
+/** A VST3 to host: the installed ST Sat. */
+juce::File testVst3()
+{
+    return juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Audio/Plug-Ins/VST3/ST Sat.vst3");
+}
+#else
+juce::File fixtureBundle (const juce::String& name)
+{
+    for (const auto& e : juce::RangedDirectoryIterator (juce::File (STSPLIT_FIXTURES), true, name + ".vst3", juce::File::findDirectories))
+        return e.getFile();
+    return {};
+}
+
+/** The fixture that stands in for Apple's effect of that subtype. */
+std::optional<juce::PluginDescription> findTestEffect (const juce::String& subtype)
+{
+    static std::map<juce::String, juce::PluginDescription> found;
+    if (auto it = found.find (subtype); it != found.end()) return it->second;
+    const auto bundle = fixtureBundle (subtype == "nbeq" ? "Test EQ" : subtype == "lmtr" ? "Test Limiter" : subtype == "dist" ? "Test Distortion" : "Test Delay");
+    juce::VST3PluginFormat format;
+    juce::OwnedArray<juce::PluginDescription> types;
+    format.findAllTypesForFile (types, bundle.getFullPathName());
+    if (types.isEmpty()) return std::nullopt;
+    found[subtype] = *types[0];
+    return *types[0];
+}
+
+juce::File testVst3() { return fixtureBundle ("Test Distortion"); }
+#endif
 } // namespace
 
 //==============================================================================
@@ -206,8 +239,12 @@ static int runTests()
 
     std::cout << "Catalogue\n";
     const auto aus = listAudioUnitEffects();
-    const auto delay = findAppleAU ("dely"), dist = findAppleAU ("dist"), limiter = findAppleAU ("lmtr"), eq = findAppleAU ("nbeq");
+    const auto delay = findTestEffect ("dely"), dist = findTestEffect ("dist"), limiter = findTestEffect ("lmtr"), eq = findTestEffect ("nbeq");
+   #if JUCE_MAC
     check (aus.size() > 5 && delay && dist && limiter && eq, "Audio Unit registry lists Apple's effects (" + juce::String ((int) aus.size()) + " AU effects)");
+   #else
+    check (aus.empty() && delay && dist && limiter && eq, "no Audio Units here; the test VST3s are listed");
+   #endif
     bool selfListed = false;
     {
         juce::SharedResourcePointer<PluginCatalog> catalog;
@@ -246,11 +283,9 @@ static int runTests()
     // ---- VST3 scanning happens out of process: a plug-in that crashes while being opened can't take us down.
     std::cout << "Out-of-process VST3 scan\n";
     {
-        // Same lookup as the plug-in: <bundle>/Contents/MacOS/<binary> -> <bundle>/Contents/Helpers/ST Split Scanner
-        const auto bundledHelper = juce::File (STSPLIT_AU_BUNDLE).getChildFile ("Contents/MacOS/ST Split")
-                                       .getParentDirectory().getParentDirectory().getChildFile ("Helpers").getChildFile ("ST Split Scanner");
+        const auto bundledHelper = PluginCatalog::getScannerFor (juce::File (STSPLIT_BINARY));
         PluginCatalog::setScannerExecutable (bundledHelper);
-        check (bundledHelper.existsAsFile(), "scanner helper embedded in the AU bundle under the name the plug-in looks for");
+        check (bundledHelper.existsAsFile(), "scanner helper embedded in the bundle under the name the plug-in looks for");
 
         juce::AudioPluginFormat* vst3 = nullptr;
         juce::SharedResourcePointer<PluginCatalog> catalog;
@@ -264,12 +299,12 @@ static int runTests()
             return (int) found.size();
         };
 
-        const auto stSat = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Audio/Plug-Ins/VST3/ST Sat.vst3");
+        const auto stSat = testVst3();
         if (stSat.isDirectory())
         {
             juce::KnownPluginList list;
             list.setCustomScanner (PluginCatalog::makeOutOfProcessScanner());
-            check (scan (stSat, list) == 1 && list.getBlacklistedFiles().isEmpty(), "helper lists ST Sat.vst3");
+            check (scan (stSat, list) == 1 && list.getBlacklistedFiles().isEmpty(), "helper lists " + stSat.getFileName());
         }
 
         // The bundle that crashed Logic when it was opened inside the host: now it's opened in the helper only.
@@ -285,8 +320,13 @@ static int runTests()
 
         // A helper that crashes: the bundle is skipped (blacklisted), nothing else happens.
         {
+           #if JUCE_WINDOWS
+            auto crasher = juce::File::createTempFile (".cmd");
+            crasher.replaceWithText ("@exit -1073741819\r\n");   // what a process that hit an access violation returns
+           #else
             auto crasher = juce::File::createTempFile (".sh");
             crasher.replaceWithText ("#!/bin/sh\nkill -SEGV $$\n");
+           #endif
             crasher.setExecutePermission (true);
             PluginCatalog::setScannerExecutable (crasher);
             juce::KnownPluginList list;
@@ -298,6 +338,19 @@ static int runTests()
             crasher.deleteFile();
             PluginCatalog::setScannerExecutable (bundledHelper);
         }
+
+       #if ! JUCE_MAC
+        // The whole scan as the plug-in runs it: background thread, one helper per bundle, results in the list.
+        {
+            PluginCatalog::setSearchPath (juce::FileSearchPath (STSPLIT_FIXTURES));
+            catalog->rescanAll();
+            for (int i = 0; i < 600 && catalog->isScanning(); ++i) juce::Thread::sleep (50);
+            juce::StringArray names;
+            for (auto& d : catalog->getEffects()) names.add (d.name);
+            check (! catalog->isScanning() && names.joinIntoString (",") == "Test Delay,Test Distortion,Test EQ,Test Limiter",
+                   "background scan lists every VST3 in the folder (" + names.joinIntoString (", ") + ")");
+        }
+       #endif
     }
 
     std::cout << "Hosting\n";
@@ -312,7 +365,7 @@ static int runTests()
     const auto distUid = chains.addPlugin (1, 0, *dist);
     check (chains.getNumSlots (0) == 2 && chains.getNumSlots (1) == 1, "plug-ins added to both bands");
     check (chains.getInstance (eqUid) != nullptr && chains.getInstance (limUid) != nullptr && chains.getInstance (distUid) != nullptr,
-           "Apple AUs instantiated");
+           "hosted plug-ins instantiated");
     const int limLatency = chains.getInstance (limUid) != nullptr ? chains.getInstance (limUid)->getLatencySamples() : -1;
     check (chains.getBandLatency (0) == limLatency && p.getLatencySamples() == chains.getTotalLatency(),
            "band latency = sum of its plug-ins, reported to the host (" + juce::String (limLatency) + " samples)");
@@ -427,21 +480,21 @@ static int runTests()
         ed->paintEntireComponent (g, true);
     }
 
-    // ---- VST3 hosting: load the installed ST Sat VST3 (only that bundle is opened).
+    // ---- VST3 hosting (only that bundle is opened).
     {
-        const auto bundle = juce::File::getSpecialLocation (juce::File::userHomeDirectory)
-                                .getChildFile ("Library/Audio/Plug-Ins/VST3/ST Sat.vst3");
+        const auto bundle = testVst3();
+        const auto vst3Name = bundle.getFileNameWithoutExtension();
         if (bundle.isDirectory())
         {
             juce::OwnedArray<juce::PluginDescription> found;
             for (auto* f : chains.getCatalog().getFormatManager().getFormats())
                 if (f->getName() == "VST3") f->findAllTypesForFile (found, bundle.getFullPathName());
-            check (found.size() == 1, "VST3 description read from ST Sat.vst3");
+            check (found.size() == 1, "VST3 description read from " + bundle.getFileName());
             if (! found.isEmpty())
             {
                 const auto uid = chains.addPlugin (0, 0, *found[0]);
                 auto* inst = chains.getInstance (uid);
-                check (inst != nullptr && inst->getName() == "ST Sat", "ST Sat VST3 hosted in the low band");
+                check (inst != nullptr && inst->getName() == vst3Name, vst3Name + " VST3 hosted in the low band");
                 bool f = true;
                 const float pk = runNoise (p, 20, 512, f);
                 check (f && pk > 0.01f && pk < 16.0f, "VST3 chain processes (peak " + juce::String (pk, 3) + ")");
@@ -478,7 +531,7 @@ static int runTests()
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         runNoise (p, blocks, 512, finite);
         const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
-        std::cout << "  CPU (4 Apple AUs): " << juce::String (100.0 * ms / (blocks * 512 / 48.0), 1) << "% of one core\n";
+        std::cout << "  CPU (4 hosted plug-ins): " << juce::String (100.0 * ms / (blocks * 512 / 48.0), 1) << "% of one core\n";
     }
 
     proc.reset();
@@ -565,6 +618,11 @@ struct SnapshotApp : juce::JUCEApplicationBase
         p.setPlayConfigDetails (2, 2, 48000.0, 512);
         p.prepareToPlay (48000.0, 512);
         snapshotDir.createDirectory();
+       #if ! JUCE_MAC
+        PluginCatalog::setScannerExecutable (PluginCatalog::getScannerFor (juce::File (STSPLIT_BINARY)));
+        PluginCatalog::setSearchPath (juce::FileSearchPath (STSPLIT_FIXTURES));
+        p.getChains().getCatalog().refresh();
+       #endif
 
         snap = std::make_unique<Snapshotter> (p, snapshotDir);
         snap->jobs.push_back ({ [&p] { p.presets.loadPreset (0); }, "01_empty" });
@@ -573,15 +631,15 @@ struct SnapshotApp : juce::JUCEApplicationBase
             p.presets.loadPreset (0);
             p.getChains().handlePendingChanges();
             auto& c = p.getChains();
-            if (auto d = findAppleAU ("nbeq")) c.addPlugin (0, 0, *d);
-            if (auto d = findAppleAU ("lmtr")) c.addPlugin (0, 1, *d);
-            if (auto d = findAppleAU ("dist")) c.addPlugin (1, 0, *d);
-            if (auto d = findAppleAU ("dely"))
+            if (auto d = findTestEffect ("nbeq")) c.addPlugin (0, 0, *d);
+            if (auto d = findTestEffect ("lmtr")) c.addPlugin (0, 1, *d);
+            if (auto d = findTestEffect ("dist")) c.addPlugin (1, 0, *d);
+            if (auto d = findTestEffect ("dely"))
             {
                 const auto uid = c.addPlugin (1, 1, *d);
                 c.setSlotBypassed (uid, true);
             }
-            auto missing = *findAppleAU ("dely");
+            auto missing = *findTestEffect ("dely");
             missing.name = "Vintage Comp";
             missing.manufacturerName = "Nowhere Audio";
             missing.fileOrIdentifier = "AudioUnit:Effects/aufx,zzzz,Nowh";
@@ -605,7 +663,7 @@ struct SnapshotApp : juce::JUCEApplicationBase
         }, "05_plugin_browser", 1.0f, [] (StSplitEditor& e)
         {
             e.getStack (1).showAddMenu (3, nullptr);
-            if (auto* b = PluginBrowser::getOpen()) b->setQuery ("AU");
+            if (auto* b = PluginBrowser::getOpen()) b->setQuery (PluginCatalog::hasAudioUnits ? "AU" : "VST3");
         } });
         snap->startTimerHz (60);
     }

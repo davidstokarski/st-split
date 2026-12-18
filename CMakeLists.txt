@@ -75,11 +75,17 @@ target_link_libraries(STSplitScanner
 
 foreach(format AU VST3 Standalone)
     if(TARGET STSplit_${format})
+        # <bundle>/Contents/Helpers, next to the folder with the binary (MacOS, x86_64-win). Windows' standalone
+        # program has no bundle: the folder is next to the .exe. See PluginCatalog::getScannerFor.
+        set(helpers "$<TARGET_FILE_DIR:STSplit_${format}>/../Helpers")
+        if(WIN32 AND format STREQUAL "Standalone")
+            set(helpers "$<TARGET_FILE_DIR:STSplit_${format}>/Helpers")
+        endif()
         add_dependencies(STSplit_${format} STSplitScanner)
         add_custom_command(TARGET STSplit_${format} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_DIR:STSplit_${format}>/Contents/Helpers"
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:STSplit_${format}>/Contents/Helpers"
-            COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:STSplitScanner>" "$<TARGET_BUNDLE_DIR:STSplit_${format}>/Contents/Helpers/"
+            COMMAND ${CMAKE_COMMAND} -E rm -rf "${helpers}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${helpers}"
+            COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:STSplitScanner>" "${helpers}/"
             VERBATIM)
     endif()
 endforeach()

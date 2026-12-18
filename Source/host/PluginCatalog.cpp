@@ -1,6 +1,7 @@
 #include "PluginCatalog.h"
 
 #include <mutex>
+#include <optional>
 
 namespace stsplit
 {
@@ -11,6 +12,12 @@ namespace
     {
         static juce::File f;
         return f;
+    }
+
+    std::optional<juce::FileSearchPath>& searchPathOverride()
+    {
+        static std::optional<juce::FileSearchPath> p;
+        return p;
     }
 
     /** Opens each VST3 bundle in the "ST Split Scanner" helper process (see scanner/Main.cpp). */
@@ -63,9 +70,20 @@ namespace
 juce::File PluginCatalog::getScannerExecutable()
 {
     if (scannerOverride() != juce::File()) return scannerOverride();
-    // <bundle>/Contents/MacOS/<binary>  ->  <bundle>/Contents/Helpers/ST Split Scanner
-    return juce::File::getSpecialLocation (juce::File::currentExecutableFile)
-               .getParentDirectory().getParentDirectory().getChildFile ("Helpers").getChildFile ("ST Split Scanner");
+    return getScannerFor (juce::File::getSpecialLocation (juce::File::currentExecutableFile));
+}
+
+juce::File PluginCatalog::getScannerFor (const juce::File& binary)
+{
+   #if JUCE_WINDOWS
+    const juce::String name ("ST Split Scanner.exe");
+    // The standalone program is a single .exe, not a bundle: its Helpers folder is next to it.
+    if (const auto beside = binary.getSiblingFile ("Helpers").getChildFile (name); beside.existsAsFile()) return beside;
+   #else
+    const juce::String name ("ST Split Scanner");
+   #endif
+    // <bundle>/Contents/<MacOS | x86_64-win>/<binary>  ->  <bundle>/Contents/Helpers/<scanner>
+    return binary.getParentDirectory().getParentDirectory().getChildFile ("Helpers").getChildFile (name);
 }
 
 std::unique_ptr<juce::KnownPluginList::CustomScanner> PluginCatalog::makeOutOfProcessScanner()
@@ -76,6 +94,11 @@ std::unique_ptr<juce::KnownPluginList::CustomScanner> PluginCatalog::makeOutOfPr
 void PluginCatalog::setScannerExecutable (const juce::File& f)
 {
     scannerOverride() = f;
+}
+
+void PluginCatalog::setSearchPath (const juce::FileSearchPath& path)
+{
+    searchPathOverride() = path;
 }
 
 PluginCatalog::PluginCatalog() : juce::Thread ("ST Split plug-in scan")
@@ -103,7 +126,11 @@ PluginCatalog::~PluginCatalog()
 
 juce::File PluginCatalog::getDataDirectory()
 {
-    const auto support = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Application Support");
+    const auto support = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                       #if JUCE_MAC
+                        .getChildFile ("Application Support")
+                       #endif
+                        ;
     const auto dir = support.getChildFile (st::kCompanyName).getChildFile ("ST Split");
     static std::once_flag moved;   // the cache from before the rename to Stokarski Studios
     std::call_once (moved, [&] { st::adoptLegacyFolder (dir, support.getChildFile (st::kLegacyCompanyName).getChildFile ("ST Split")); });
@@ -194,7 +221,7 @@ void PluginCatalog::run()
 
     {
         // Incremental: unchanged bundles already in the list are not opened again.
-        juce::PluginDirectoryScanner scanner (vst3List, *vst3, vst3->getDefaultLocationsToSearch(), true,
+        juce::PluginDirectoryScanner scanner (vst3List, *vst3, searchPathOverride().value_or (vst3->getDefaultLocationsToSearch()), true,
                                               deadMansPedalFile(), false);
         juce::String name;
         for (;;)
@@ -256,7 +283,7 @@ void PluginCatalog::setPreference (FormatPreference p)
 
 void PluginCatalog::setDefaultPreferenceFor (juce::AudioProcessor::WrapperType w)
 {
-    if (preferenceChosen) return;
+    if (preferenceChosen || ! hasAudioUnits) return;
     preference = w == juce::AudioProcessor::wrapperType_VST3 ? FormatPreference::vst3 : FormatPreference::audioUnit;
 }
 
@@ -264,7 +291,7 @@ void PluginCatalog::loadSettings()
 {
     auto xml = juce::XmlDocument::parse (settingsFile());
     if (xml == nullptr) return;
-    if (xml->hasAttribute ("formatPreference"))
+    if (hasAudioUnits && xml->hasAttribute ("formatPreference"))
     {
         preference = (FormatPreference) juce::jlimit (0, 2, xml->getIntAttribute ("formatPreference"));
         preferenceChosen = true;

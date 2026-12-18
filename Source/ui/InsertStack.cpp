@@ -28,7 +28,7 @@ InsertSlot::InsertSlot (InsertStack& s, const ChainHost::SlotInfo& i) : stack (s
     {
         if (info.latencySamples > 0)
             tip << "\nLatency " << juce::String (1000.0 * info.latencySamples / juce::jmax (1.0, stack.getProcessor().getSampleRate()), 1) << " ms";
-        tip << "\nClick to open. Option-click bypasses, Cmd-click removes, drag to reorder or move to the other band.";
+        tip << "\nClick to open. " << st::platform::kAltKey << "-click bypasses, " << st::platform::kCmdKey << "-click removes, drag to reorder or move to the other band.";
     }
     setTooltip (tip);
 }

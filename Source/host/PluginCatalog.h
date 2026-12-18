@@ -13,7 +13,7 @@ namespace stsplit
       (<plug-in bundle>/Contents/Helpers). A plug-in that crashes or hangs while being opened only takes the helper
       down and is skipped from then on; nothing unknown is ever loaded into the DAW just to list it. Without the
       helper there is no VST3 scan at all (never an in-process fallback). Results are cached in
-      ~/Library/Application Support/Stokarski Studios/ST Split/.
+      ~/Library/Application Support/Stokarski Studios/ST Split/ (Windows: %APPDATA%/Stokarski Studios/ST Split/).
     - ST Split itself is never offered (no recursion).
 
     All public functions are message-thread only unless noted. Listen with ChangeListener for scan progress. */
@@ -24,6 +24,11 @@ public:
     ~PluginCatalog() override;
 
     enum class FormatPreference { audioUnit = 0, vst3 = 1, both = 2 };
+   #if JUCE_MAC
+    static constexpr bool hasAudioUnits = true;
+   #else
+    static constexpr bool hasAudioUnits = false;   // only VST3s: no format to prefer
+   #endif
 
     juce::AudioPluginFormatManager& getFormatManager() noexcept { return formats; }
 
@@ -44,8 +49,12 @@ public:
 
     /** The helper that opens VST3 bundles out of process: next to the plug-in binary, or the override. */
     static juce::File getScannerExecutable();
+    /** Where the helper is for an ST Split binary (the file inside the bundle, or the standalone program). */
+    static juce::File getScannerFor (const juce::File& binary);
     /** For tests and tools whose executable isn't inside an ST Split bundle. */
     static void setScannerExecutable (const juce::File&);
+    /** For tests: scan these folders instead of the system's VST3 folders. */
+    static void setSearchPath (const juce::FileSearchPath&);
     /** The KnownPluginList scanner that opens VST3 bundles in the helper process (the catalogue installs one). */
     static std::unique_ptr<juce::KnownPluginList::CustomScanner> makeOutOfProcessScanner();
     /** Seconds a bundle may take to open before the helper is killed and the bundle skipped. */
@@ -75,7 +84,7 @@ private:
     std::vector<juce::PluginDescription> audioUnits;
     juce::KnownPluginList vst3List;
     juce::StringArray recent;   // identifier strings, most recent first
-    FormatPreference preference = FormatPreference::audioUnit;
+    FormatPreference preference = hasAudioUnits ? FormatPreference::audioUnit : FormatPreference::vst3;
     bool preferenceChosen = false, refreshedOnce = false;
 
     mutable juce::CriticalSection progressLock;

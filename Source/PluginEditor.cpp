@@ -15,12 +15,12 @@ StSplitEditor::StSplitEditor (StSplitProcessor& p)
         auto& catalog = proc.getChains().getCatalog();
         using Pref = PluginCatalog::FormatPreference;
         const auto pref = catalog.getPreference();
+        m.addSeparator();
         juce::PopupMenu formats;
         formats.addItem ("Prefer Audio Units", true, pref == Pref::audioUnit, [] { juce::SharedResourcePointer<PluginCatalog> c; c->setPreference (Pref::audioUnit); });
         formats.addItem ("Prefer VST3", true, pref == Pref::vst3, [] { juce::SharedResourcePointer<PluginCatalog> c; c->setPreference (Pref::vst3); });
         formats.addItem ("Show both", true, pref == Pref::both, [] { juce::SharedResourcePointer<PluginCatalog> c; c->setPreference (Pref::both); });
-        m.addSeparator();
-        m.addSubMenu ("Plug-in format", formats);
+        if (PluginCatalog::hasAudioUnits) m.addSubMenu ("Plug-in format", formats);
         m.addItem ("Rescan plug-ins", ! catalog.isScanning(), false, [] { juce::SharedResourcePointer<PluginCatalog> c; c->rescanAll(); });
     };
 

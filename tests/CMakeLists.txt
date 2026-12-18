@@ -11,7 +11,32 @@ target_compile_definitions(StSplitPluginTests PRIVATE $<TARGET_PROPERTY:STSplit,
 if(APPLE)
     target_link_libraries(StSplitPluginTests PRIVATE "-framework AudioToolbox" "-framework CoreAudioKit")
 endif()
-add_dependencies(StSplitPluginTests STSplitScanner)
-# The helper as the plug-in finds it: inside the built AU bundle (Contents/Helpers), not the build tree.
-add_dependencies(StSplitPluginTests STSplit_AU)
-target_compile_definitions(StSplitPluginTests PRIVATE STSPLIT_AU_BUNDLE="$<TARGET_BUNDLE_DIR:STSplit_AU>")
+
+# The helper is looked up the way the plug-in does it: from a built bundle's binary, not the build tree.
+if(APPLE)
+    set(host_format AU)
+else()
+    set(host_format VST3)
+endif()
+add_dependencies(StSplitPluginTests STSplitScanner STSplit_${host_format})
+target_compile_definitions(StSplitPluginTests PRIVATE STSPLIT_BINARY="$<TARGET_FILE:STSplit_${host_format}>")
+
+# macOS: the tests host Apple's built-in Audio Units. Elsewhere: these little VST3s.
+if(NOT APPLE)
+    function(stsplit_add_fixture target code name latency)
+        juce_add_plugin(${target} PRODUCT_NAME "${name}" COMPANY_NAME "ST Test" BUNDLE_ID "com.staudio.test.${target}"
+            PLUGIN_MANUFACTURER_CODE StTs PLUGIN_CODE ${code} FORMATS VST3 COPY_PLUGIN_AFTER_BUILD FALSE)
+        target_sources(${target} PRIVATE fixture/Fixture.cpp)
+        target_compile_features(${target} PRIVATE cxx_std_20)
+        target_compile_definitions(${target} PUBLIC FIXTURE_LATENCY=${latency}
+            JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+        target_link_libraries(${target} PRIVATE juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags)
+        add_dependencies(StSplitPluginTests ${target}_VST3)
+    endfunction()
+    stsplit_add_fixture(StTestEq         Tseq "Test EQ"         0)
+    stsplit_add_fixture(StTestLimiter    Tslm "Test Limiter"    96)
+    stsplit_add_fixture(StTestDistortion Tsds "Test Distortion" 0)
+    stsplit_add_fixture(StTestDelay      Tsdl "Test Delay"      0)
+    # <build>/tests/<target>_artefacts/<config>/VST3/<name>.vst3
+    target_compile_definitions(StSplitPluginTests PRIVATE STSPLIT_FIXTURES="${CMAKE_CURRENT_BINARY_DIR}")
+endif()

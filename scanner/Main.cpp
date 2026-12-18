@@ -9,9 +9,21 @@
 
 #include <cstdlib>
 
+#if JUCE_WINDOWS
+ #include <windows.h>
+#endif
+
 int main (int argc, char* argv[])
 {
+   #if JUCE_WINDOWS
+    // Paths in full Unicode (argv is in the system's code page), and a plug-in that crashes must end this process at
+    // once: no error dialog that waits for a click.
+    juce::ignoreUnused (argc, argv);
+    const auto args = juce::JUCEApplicationBase::getCommandLineParameterArray();
+    SetErrorMode (SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+   #else
     const juce::StringArray args (argv + 1, argc - 1);
+   #endif
     const int vst3Index = args.indexOf ("--vst3"), outIndex = args.indexOf ("--out");
     if (vst3Index < 0 || outIndex < 0 || args[vst3Index + 1].isEmpty() || args[outIndex + 1].isEmpty())
         return 1;
