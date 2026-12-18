@@ -225,7 +225,7 @@ PluginBrowser::PluginBrowser (PluginCatalog& c, const juce::String& title, const
     catalog.addChangeListener (this);
 
     search.setFont (st::fonts::regular (13.5f));
-    search.setTextToShowWhenEmpty ("Search plug-ins, makers, AU / VST3" + ellipsis(), t.textFaint);
+    search.setTextToShowWhenEmpty ((PluginCatalog::hasAudioUnits ? "Search plug-ins, makers, AU / VST3" : "Search plug-ins, makers") + ellipsis(), t.textFaint);
     search.setColour (juce::TextEditor::backgroundColourId, t.bg0.withAlpha (0.7f));
     search.setColour (juce::TextEditor::textColourId, t.text);
     search.setColour (juce::TextEditor::outlineColourId, juce::Colours::white.withAlpha (0.08f));
