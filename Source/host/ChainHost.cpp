@@ -22,6 +22,14 @@ struct ChainHost::Slot : juce::AudioProcessorListener
     int latency = 0, inChannels = 0, outChannels = 0, loadGeneration = 0;
     juce::AudioBuffer<float> scratch;
     std::atomic<bool> stateChanged { false };
+    std::atomic<float> peak { 0.0f };   // of the output, since the last readSlotPeak
+
+    /** Audio thread. Retries only when readSlotPeak took the value at the same moment. */
+    void notePeak (float p) noexcept
+    {
+        auto current = peak.load (std::memory_order_relaxed);
+        while (p > current && ! peak.compare_exchange_weak (current, p, std::memory_order_relaxed)) {}
+    }
 
     // Called from any thread (often the audio thread for automation inside the plug-in): flags only.
     void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { stateChanged = true; }
@@ -250,9 +258,12 @@ juce::AudioPluginInstance* ChainHost::getInstance (const juce::String& uid) cons
     return s != nullptr && s->status == Status::ready ? s->instance.get() : nullptr;
 }
 
-float ChainHost::readSlotPeak (const juce::String&) noexcept
+float ChainHost::readSlotPeak (const juce::String& uid) noexcept
 {
-    return 0.0f;
+    auto* s = findSlot (uid);
+    if (s == nullptr) return 0.0f;
+    const float p = s->peak.exchange (0.0f, std::memory_order_relaxed);   // also drops what a slot left when it was switched off
+    return s->bypassed || s->status != Status::ready ? 0.0f : p;
 }
 
 juce::PluginDescription ChainHost::getDescription (const juce::String& uid) const
@@ -493,7 +504,8 @@ void ChainHost::reconcile (bool fullReload)
                 toLoad.emplace_back (slot.get(), slotTree);
             }
 
-            slot->bypassed = (bool) slotTree[bypassProp];
+            const bool wasBypassed = std::exchange (slot->bypassed, (bool) slotTree[bypassProp]);
+            if (wasBypassed) slot->peak.store (0.0f, std::memory_order_relaxed);   // not from before it was switched off
             next[(size_t) b].push_back (std::move (slot));
         }
         ++b;
@@ -695,6 +707,8 @@ void ChainHost::processSlot (Slot& s, juce::AudioBuffer<float>& band, int n, juc
         for (int c = 0; c < juce::jmin (bandCh, juce::jmax (1, s.outChannels), scratchCh); ++c)
             band.copyFrom (c, 0, view, c, 0, n);
     }
+
+    s.notePeak (band.getMagnitude (0, n));
 }
 
 } // namespace stsplit

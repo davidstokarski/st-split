@@ -19,6 +19,8 @@ void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels, int 
         dryDelay[(size_t) b].prepare (numCh, maxLatency);
         alignDelay[(size_t) b].prepare (numCh, maxLatency);
     }
+    tapIn.prepare (maxLatency, maxBlock);
+    tapOut.prepare (maxLatency, maxBlock);
 
     inGain.prepare (sr, 20.0);
     outGain.prepare (sr, 20.0);
@@ -38,6 +40,8 @@ void Engine::reset() noexcept
     crossover.reset();
     for (auto& d : dryDelay) d.reset();
     for (auto& d : alignDelay) d.reset();
+    tapIn.clear();
+    tapOut.clear();
 
     inGain.setCurrentAndTarget (st::dsp::dbToGain (settings.inputGainDb));
     outGain.setCurrentAndTarget (st::dsp::dbToGain (settings.outputGainDb));
@@ -70,7 +74,58 @@ void Engine::setSettings (const EngineSettings& s) noexcept
     }
 }
 
-void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains) noexcept
+//==============================================================================
+void Engine::Tap::prepare (int maxDelay, int maxBlockSize)
+{
+    line.assign ((size_t) (maxDelay + maxBlockSize), 0.0f);
+    out.assign ((size_t) maxBlockSize, 0.0f);
+    pending = 0;
+}
+
+void Engine::Tap::clear() noexcept
+{
+    std::fill_n (line.begin(), pending, 0.0f);
+    pending = 0;
+}
+
+float* Engine::Tap::at (int delay, int n) noexcept
+{
+    jassert (delay >= 0 && delay + n <= (int) line.size());
+    pending = juce::jmax (pending, delay + n);
+    return line.data() + delay;
+}
+
+void Engine::Tap::finish (int n) noexcept
+{
+    std::copy_n (line.begin(), n, out.begin());
+    const int rest = juce::jmax (0, pending - n);
+    std::copy_n (line.begin() + n, rest, line.begin());
+    std::fill (line.begin() + rest, line.begin() + pending, 0.0f);
+    pending = rest;
+}
+
+void Engine::addToTaps (int band, const juce::AudioBuffer<float>& dry, const juce::AudioBuffer<float>& wet, int channels, int delay, int n) noexcept
+{
+    const int right = channels > 1 ? 1 : 0;   // mono: the same channel twice
+    const float* dl = dry.getReadPointer (0);
+    const float* dr = dry.getReadPointer (right);
+    const float* wl = wet.getReadPointer (0);
+    const float* wr = wet.getReadPointer (right);
+    auto* in = tapIn.at (delay, n);
+    auto* out = tapOut.at (delay, n);
+    auto mx = wetMix[(size_t) band];   // a copy: the real one moves on in process()
+
+    for (int i = 0; i < n; ++i)
+    {
+        const float d = 0.5f * (dl[i] + dr[i]);
+        const float w = 0.5f * (wl[i] + wr[i]);
+        in[i] += d;
+        out[i] += d + mx.getNext() * (w - d);   // exactly d where the chain changed nothing
+    }
+}
+
+//==============================================================================
+void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains, bool tapChains) noexcept
 {
     jassert (n <= maxBlock);
     n = juce::jmin (n, maxBlock);
@@ -107,6 +162,13 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
     }
     latency = total;
 
+    if (tapChains && ! tapped)   // whatever was under way when the taps were switched off
+    {
+        tapIn.clear();
+        tapOut.clear();
+    }
+    tapped = tapChains;
+
     for (int c = 0; c < ch; ++c)
         io.clear (c, 0, n);
 
@@ -130,6 +192,9 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
         if (bypass || ! processed)
             for (int c = 0; c < numCh; ++c)
                 wet.copyFrom (c, 0, dry, c, 0, n);
+
+        if (tapChains)
+            addToTaps (b, dry, wet, ch, total - chainLatency[bi], n);
 
         // out = audible * (dry + mix * (wet * level - dry)); bypass passes the band untouched.
         auto lv = level[bi], mx = wetMix[bi], au = audible[bi];
@@ -159,6 +224,12 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
             peak = juce::jmax (peak, wet.getMagnitude (c, 0, n));
         }
         bandPeak[bi].store (juce::jmax (peak, bandPeak[bi].load (std::memory_order_relaxed) * 0.9f), std::memory_order_relaxed);
+    }
+
+    if (tapChains)
+    {
+        tapIn.finish (n);
+        tapOut.finish (n);
     }
 
     auto g = outGain;

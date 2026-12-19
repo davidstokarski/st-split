@@ -1,13 +1,19 @@
 # Whole-plugin tests: engine alignment, hosting (Apple's built-in AUs), state, stress + editor snapshots (PNG).
-#   StSplitPluginTests [--snapshot <dir>] [--video <dir> [scene ...]]
+#   StSplitPluginTests [--state-compat] [--taps] [--snapshot <dir>] [--video <dir> [scene ...]]
 # Links the plugin's shared-code library, so it exercises the real processor.
 juce_add_console_app(StSplitPluginTests PRODUCT_NAME "StSplitPluginTests")
-target_sources(StSplitPluginTests PRIVATE PluginTests.cpp VideoRender.cpp)
+target_sources(StSplitPluginTests PRIVATE PluginTests.cpp TapTests.cpp StateCompat.cpp VideoRender.cpp)
 target_compile_features(StSplitPluginTests PRIVATE cxx_std_20)
 target_link_libraries(StSplitPluginTests PRIVATE STSplit)
 target_include_directories(StSplitPluginTests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../Source")
 target_include_directories(StSplitPluginTests PRIVATE $<TARGET_PROPERTY:STSplit,INCLUDE_DIRECTORIES>)
 target_compile_definitions(StSplitPluginTests PRIVATE $<TARGET_PROPERTY:STSplit,COMPILE_DEFINITIONS> $<TARGET_PROPERTY:STSplit,INTERFACE_COMPILE_DEFINITIONS>)
+
+# states saved by released versions (see fixtures/README.md), embedded so the tool runs anywhere
+file(GLOB STSPLIT_STATE_FIXTURES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/fixtures/*.gz" "${CMAKE_CURRENT_LIST_DIR}/fixtures/*.csv")
+juce_add_binary_data(StSplitStateFixtures HEADER_NAME "StateFixtures.h" NAMESPACE "StateFixtures" SOURCES ${STSPLIT_STATE_FIXTURES})
+target_link_libraries(StSplitPluginTests PRIVATE StSplitStateFixtures)
+
 if(APPLE)
     target_link_libraries(StSplitPluginTests PRIVATE "-framework AudioToolbox" "-framework CoreAudioKit")
 endif()

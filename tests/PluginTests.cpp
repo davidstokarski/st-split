@@ -233,6 +233,9 @@ juce::File testVst3() { return fixtureBundle ("Test Distortion"); }
 } // namespace
 
 //==============================================================================
+int runStateCompat();   // StateCompat.cpp
+int runTapTests();      // TapTests.cpp
+
 static int runTests()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -548,6 +551,8 @@ static int runTests()
     }
 
     proc.reset();
+    failures += runTapTests();
+    failures += runStateCompat();
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURES") << "\n";
     return failures == 0 ? 0 : 1;
 }
@@ -691,6 +696,11 @@ int main (int argc, char** argv)
     juce::StringArray args (argv + 1, argc - 1);
     if (args.contains ("--video"))
         return runVideoRender (argc, argv);
+    if (args.contains ("--state-compat") || args.contains ("--taps"))
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        return (args.contains ("--state-compat") ? runStateCompat() : runTapTests()) == 0 ? 0 : 1;
+    }
     if (args.contains ("--snapshot"))
     {
         snapshotDir = juce::File (args[args.indexOf ("--snapshot") + 1]);

@@ -14,7 +14,9 @@ Plugin-specific notes:
   (`xover_<n>`, `b<n>_<suffix>`) so more split points can be added without renaming. `kMaxSlots` = plug-ins per band.
 - DSP: `Source/dsp/Engine.*` — input gain → `st::dsp::Crossover` → per band: chain (`BandProcessor`), dry delayed by
   the chain latency, mix / level / mute-solo → per-band alignment delay to the slowest chain → sum → output gain.
-  Offline-testable; tests use a fake `BandProcessor`.
+  Offline-testable; tests use a fake `BandProcessor`. `process (..., tapChains)` also fills two mono taps, the summed bands
+  before and after their chains, aligned: `StSplitProcessor::chainInAnalyzer` / `chainOutAnalyzer` (off until the "Changes"
+  analyser switches them on; see the header for what is in them). Slot meters: `ChainHost::readSlotPeak`.
 - Hosting: `Source/host/ChainHost.*`. The chain lives in `apvts.state` (`CHAINS/BAND/SLOT` + `PLUGIN` description +
   base64 `state`); every edit is an undoable tree change and `reconcile()` turns the tree into live instances
   (kept by slot uid). Audio thread: `ChainHost::AudioScope` try-locks the published snapshot for one block; edits
@@ -42,6 +44,8 @@ Plugin-specific notes:
   `Source/PluginEditor.*` (places the stacks over their columns and glides the panel every frame).
 - Verify: `StSplitPluginTests` (engine null tests, Apple AU + ST Sat VST3 hosting, undo, state, A/B, block sizes),
   `StSplitPluginTests --snapshot <dir>` (look at the PNGs), `auval -v aufx Stsp StAu`.
+  Old sessions: `--state-compat` (states, presets and audio of the released binaries, `tests/fixtures/README.md`; part of
+  the normal run). Analyser taps and slot meters: `--taps`.
   Website videos: `StSplitPluginTests --video <dir> [scene ...]` (`tests/VideoRender.cpp`, on the shell's
   `st_shell/testing/st_video.h`; hosts Apple's AUs): scenes distort-highs, delay-top.
 - Anything reusable belongs in st-shell, not here.
