@@ -17,6 +17,9 @@ StSplitProcessor::StSplitProcessor()
 {
     stsplit::style::applyTheme();   // ST family look, ST Split colours (ui/Style.cpp)
 
+    chainInAnalyzer.setActive (false);
+    chainOutAnalyzer.setActive (false);
+
     inGain.bind (apvts, ids::inputGain);
     outGain.bind (apvts, ids::outputGain);
     mix.bind (apvts, ids::mix);
@@ -57,6 +60,8 @@ StSplitProcessor::~StSplitProcessor()
 void StSplitProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     prepareShell (sampleRate);
+    chainInAnalyzer.prepare (sampleRate);
+    chainOutAnalyzer.prepare (sampleRate);
 
     const int channels = juce::jmax (1, getTotalNumOutputChannels());
     const int block = juce::jmax (1, samplesPerBlock);
@@ -129,6 +134,7 @@ void StSplitProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     updateEngineSettings();
     const int channels = juce::jmin (2, numOut);
     const int maxBlock = engine.getMaxBlockSize();
+    const bool tapChains = chainInAnalyzer.isActive() || chainOutAnalyzer.isActive();
 
     // One scope per host block: the chain snapshot can't change underneath us.
     ChainHost::AudioScope scope (chains, getPlayHead());
@@ -137,7 +143,14 @@ void StSplitProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         const int n = juce::jmin (maxBlock, total - start);
         float* ptrs[2] = { buffer.getWritePointer (0, start), channels > 1 ? buffer.getWritePointer (1, start) : nullptr };
         juce::AudioBuffer<float> chunk (ptrs, channels, n);
-        engine.process (chunk, n, &scope);
+        engine.process (chunk, n, &scope, tapChains);
+        if (tapChains)
+        {
+            const float* in = engine.getChainInTap();
+            const float* out = engine.getChainOutTap();
+            chainInAnalyzer.push (&in, 1, n);   // "in" first: see the header
+            chainOutAnalyzer.push (&out, 1, n);
+        }
     }
 
     outputMeter.push (buffer, total);

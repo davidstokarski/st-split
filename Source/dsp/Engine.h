@@ -37,6 +37,9 @@ struct EngineSettings
     bypass doesn't change the latency reported to the host). Within a band the dry signal is delayed by the chain's
     own latency before mixing, so partial mix never combs.
 
+    Chain taps (optional, for the "Changes" analyser): what goes into the chains and what comes out of them, summed over
+    the bands as mono. Both arrive with the engine's latency, so they line up with each other sample by sample.
+
     prepare(): message thread (allocates). process(): audio thread, allocation-free, numSamples <= maxBlockSize. */
 class Engine
 {
@@ -45,7 +48,17 @@ public:
     void reset() noexcept;
     void setSettings (const EngineSettings&) noexcept;
 
-    void process (juce::AudioBuffer<float>& io, int numSamples, BandProcessor* chains) noexcept;
+    /** `tapChains`: also fill the chain taps. It never changes the audio written to `io`. */
+    void process (juce::AudioBuffer<float>& io, int numSamples, BandProcessor* chains, bool tapChains = false) noexcept;
+
+    /** Mono taps of the last process (..., true) call, `numSamples` long:
+          in  = sum of the bands just before their chains (after the input gain)
+          out = sum of dry + mix * (chain output - dry) per band, mix = band Mix * global Mix
+        Band Level, mute / solo and the output gain are in neither. A bypassed band, an empty chain or one that couldn't
+        run this block adds exactly the same to both. After switching the taps on they start from silence, so a band that
+        is ahead of the slowest one shows up by that difference later. */
+    const float* getChainInTap() const noexcept  { return tapIn.out.data(); }
+    const float* getChainOutTap() const noexcept { return tapOut.out.data(); }
 
     /** Latency used by the last process() call (= the latency the host should be told). */
     int getLatencySamples() const noexcept { return latency; }
@@ -71,6 +84,21 @@ private:
     st::dsp::LinearSmoother inGain, outGain;
     std::array<st::dsp::LinearSmoother, kMaxBands> level, wetMix, audible;
     std::array<std::atomic<float>, kMaxBands> bandPeak {};
+
+    /** Sums the bands of one tap, each `delay` samples into the future, so one line aligns all of them. */
+    struct Tap
+    {
+        std::vector<float> line, out;   // line: the sums still to come, next sample first
+        int pending = 0;                // samples of `line` in use; the rest is zero
+
+        void prepare (int maxDelay, int maxBlockSize);
+        void clear() noexcept;
+        float* at (int delay, int numSamples) noexcept;   // where to add a band that arrives `delay` samples from now
+        void finish (int numSamples) noexcept;            // moves the next numSamples to `out`
+    };
+    Tap tapIn, tapOut;
+    bool tapped = false;
+    void addToTaps (int band, const juce::AudioBuffer<float>& dry, const juce::AudioBuffer<float>& wet, int channels, int delay, int numSamples) noexcept;
 };
 
 } // namespace stsplit

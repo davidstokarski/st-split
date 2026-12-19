@@ -1,0 +1,179 @@
+state,uid,file,index,name,value
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",0,"Global Gain",0.550492704
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",1,"Bypass",0.770815492
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",2,"Type",0.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",3,"Frequency",0.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",4,"Gain",0.595665336
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",5,"Bandwidth",0.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",6,"Bypass",0.993608594
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",7,"Type",0.013375133
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",8,"Frequency",0.023052160
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",9,"Gain",0.666589200
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",10,"Bandwidth",0.256554991
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",11,"Bypass",1.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",12,"Type",0.034029812
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",13,"Frequency",0.073882625
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",14,"Gain",0.575415909
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",15,"Bandwidth",0.224434689
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",16,"Bypass",0.759457409
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",17,"Type",0.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",18,"Frequency",0.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",19,"Gain",0.987990439
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",20,"Bandwidth",0.106687516
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",21,"Bypass",1.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",22,"Type",0.007715583
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",23,"Frequency",0.201050177
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",24,"Gain",0.644210100
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",25,"Bandwidth",0.284066319
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",26,"Bypass",1.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",27,"Type",0.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",28,"Frequency",0.203472391
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",29,"Gain",1.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",30,"Bandwidth",0.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",31,"Bypass",1.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",32,"Type",0.142241836
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",33,"Frequency",0.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",34,"Gain",0.676655352
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",35,"Bandwidth",0.000000000
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",36,"Bypass",0.939188719
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",37,"Type",0.089438707
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",38,"Frequency",0.136296973
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",39,"Gain",0.926353335
+chains,e5851fe476dc87374fab06e83acfb895,"AudioUnit:Effects/aufx,nbeq,appl",40,"Bandwidth",0.000000000
+chains,e540f417e422bfadf0bd5a02a643c303,"AudioUnit:Effects/aufx,lmtr,appl",0,"Attack Time",0.000000000
+chains,e540f417e422bfadf0bd5a02a643c303,"AudioUnit:Effects/aufx,lmtr,appl",1,"Release Time",0.238863483
+chains,e540f417e422bfadf0bd5a02a643c303,"AudioUnit:Effects/aufx,lmtr,appl",2,"Pre-Gain",0.253549129
+chains,e5fbc84a5267f62291cfae1b12b7cf71,"AudioUnit:Effects/aufx,dely,appl",0,"Dry/Wet Mix",0.250582278
+chains,e5fbc84a5267f62291cfae1b12b7cf71,"AudioUnit:Effects/aufx,dely,appl",1,"Delay Time",0.501758277
+chains,e5fbc84a5267f62291cfae1b12b7cf71,"AudioUnit:Effects/aufx,dely,appl",2,"Feedback",0.919027150
+chains,e5fbc84a5267f62291cfae1b12b7cf71,"AudioUnit:Effects/aufx,dely,appl",3,"Lowpass Cutoff Frequency",0.811333537
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",0,"Delay",0.000000000
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",1,"Decay",0.000000000
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",2,"Delay Mix",0.533601880
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",3,"Decimation",0.592263699
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",4,"Rounding",0.000000000
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",5,"Decimation Mix",0.582148612
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",6,"Linear Term",0.928075433
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",7,"Squared Term",0.080233686
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",8,"Cubic Term",0.000000000
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",9,"Polynomial Mix",0.489112675
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",10,"Ring Mod Freq 1",0.074957363
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",11,"Ring Mod Freq 2",0.000000000
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",12,"Ring Mod Balance",0.566502571
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",13,"Ring Mod Mix",0.083293483
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",14,"Soft Clip Gain",0.676946104
+chains,e5b69d7dc0ad2e9732e102357e2bdadf,"AudioUnit:Effects/aufx,dist,appl",15,"Wet/Dry Mix",0.410658568
+chains,e52c46e39c399e827506a9685614f1ba,"AudioUnit:Effects/aufx,lpas,appl",0,"Cutoff Frequency",0.066444457
+chains,e52c46e39c399e827506a9685614f1ba,"AudioUnit:Effects/aufx,lpas,appl",1,"Resonance",0.566084445
+chains_bypass,e668e6aca00baaec46033dcf3c6d92bb,"AudioUnit:Effects/aufx,lmtr,appl",0,"Attack Time",0.000000000
+chains_bypass,e668e6aca00baaec46033dcf3c6d92bb,"AudioUnit:Effects/aufx,lmtr,appl",1,"Release Time",0.337896347
+chains_bypass,e668e6aca00baaec46033dcf3c6d92bb,"AudioUnit:Effects/aufx,lmtr,appl",2,"Pre-Gain",0.295155376
+chains_bypass,e623bbdf0e51e261e71591e8a8e19e29,"AudioUnit:Effects/aufx,lmtr,appl",0,"Attack Time",0.000000000
+chains_bypass,e623bbdf0e51e261e71591e8a8e19e29,"AudioUnit:Effects/aufx,lmtr,appl",1,"Release Time",0.203380212
+chains_bypass,e623bbdf0e51e261e71591e8a8e19e29,"AudioUnit:Effects/aufx,lmtr,appl",2,"Pre-Gain",0.710383177
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",0,"Delay",0.000000000
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",1,"Decay",0.004556082
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",2,"Delay Mix",0.550244391
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",3,"Decimation",0.545915127
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",4,"Rounding",0.068362631
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",5,"Decimation Mix",0.564476728
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",6,"Linear Term",0.990851223
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",7,"Squared Term",0.000000000
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",8,"Cubic Term",0.021538699
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",9,"Polynomial Mix",0.499723703
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",10,"Ring Mod Freq 1",0.000000000
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",11,"Ring Mod Freq 2",0.000000000
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",12,"Ring Mod Balance",0.411111921
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",13,"Ring Mod Mix",0.000000000
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",14,"Soft Clip Gain",0.737807691
+chains_bypass,e6de90127c9619d68827e5021455a996,"AudioUnit:Effects/aufx,dist,appl",15,"Wet/Dry Mix",0.497392297
+chains_bypass,e6996445eadc514c2a3a391c80c9b504,"AudioUnit:Effects/aufx,lmtr,appl",0,"Attack Time",0.000000000
+chains_bypass,e6996445eadc514c2a3a391c80c9b504,"AudioUnit:Effects/aufx,lmtr,appl",1,"Release Time",0.000000000
+chains_bypass,e6996445eadc514c2a3a391c80c9b504,"AudioUnit:Effects/aufx,lmtr,appl",2,"Pre-Gain",0.540838778
+chains_full,e5a3ef4978c50d6cb72a509c2dfc0896,"AudioUnit:Effects/aufx,hpas,appl",0,"Cutoff Frequency",0.262801558
+chains_full,e5a3ef4978c50d6cb72a509c2dfc0896,"AudioUnit:Effects/aufx,hpas,appl",1,"Resonance",0.318464220
+chains_full,e65ec47ce60b45e2583ca4b599701403,"AudioUnit:Effects/aufx,hshf,appl",0,"Cutoff Frequency",0.000000000
+chains_full,e65ec47ce60b45e2583ca4b599701403,"AudioUnit:Effects/aufx,hshf,appl",1,"Gain",0.291138291
+chains_full,e61998af54507d57fa4ef8cf05e41f71,"AudioUnit:Effects/aufx,lshf,appl",0,"Cutoff Frequency",0.119451240
+chains_full,e61998af54507d57fa4ef8cf05e41f71,"AudioUnit:Effects/aufx,lshf,appl",1,"Gain",0.656622171
+chains_full,e6d46de2c296b4cc9b604ce871582bdf,"AudioUnit:Effects/aufx,pmeq,appl",0,"Center Frequency",0.000000000
+chains_full,e6d46de2c296b4cc9b604ce871582bdf,"AudioUnit:Effects/aufx,pmeq,appl",1,"Q",0.495790273
+chains_full,e6d46de2c296b4cc9b604ce871582bdf,"AudioUnit:Effects/aufx,pmeq,appl",2,"Gain",0.736282706
+chains_full,e68f421430dcec423c729f02ddcc364d,"AudioUnit:Effects/aufx,bpas,appl",0,"Center Frequency",0.000000000
+chains_full,e68f421430dcec423c729f02ddcc364d,"AudioUnit:Effects/aufx,bpas,appl",1,"Bandwidth",0.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",0,"Global Gain",0.800000012
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",1,"Bypass",1.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",2,"Type",0.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",3,"Frequency",0.001388953
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",4,"Gain",0.800000012
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",5,"Bandwidth",0.090909094
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",6,"Bypass",1.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",7,"Type",0.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",8,"Frequency",0.002213033
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",9,"Gain",0.800000012
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",10,"Bandwidth",0.090909094
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",11,"Bypass",1.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",12,"Type",0.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",13,"Frequency",0.003403815
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",14,"Gain",0.800000012
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",15,"Bandwidth",0.090909094
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",16,"Bypass",1.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",17,"Type",0.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",18,"Frequency",0.005124474
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",19,"Gain",0.800000012
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",20,"Bandwidth",0.090909094
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",21,"Bypass",1.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",22,"Type",0.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",23,"Frequency",0.007610798
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",24,"Gain",0.800000012
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",25,"Bandwidth",0.090909094
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",26,"Bypass",1.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",27,"Type",0.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",28,"Frequency",0.011203491
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",29,"Gain",0.800000012
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",30,"Bandwidth",0.090909094
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",31,"Bypass",1.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",32,"Type",0.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",33,"Frequency",0.016394872
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",34,"Gain",0.800000012
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",35,"Bandwidth",0.090909094
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",36,"Bypass",1.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",37,"Type",0.000000000
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",38,"Frequency",0.023896327
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",39,"Gain",0.800000012
+chains_full,e64a16479e2224b7dd84f31c494042bb,"AudioUnit:Effects/aufx,nbeq,appl",40,"Bandwidth",0.090909094
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",0,"Pre-Gain",0.350698739
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",1,"Post-Gain",0.351844311
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",2,"Attack Time",0.437027872
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",3,"Release Time",0.000000000
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",4,"Crossover 1",0.015600051
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",5,"Crossover 2",0.000000000
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",6,"Crossover 3",0.211175084
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",7,"Threshold 1",0.749652267
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",8,"Headroom 1",0.243189231
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",9,"EQ 1",0.438531011
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",10,"Threshold 2",0.746343017
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",11,"Headroom 2",0.277944893
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",12,"EQ 2",0.617097557
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",13,"Threshold 3",0.622388005
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",14,"Headroom 3",0.190449238
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",15,"EQ 3",0.409477770
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",16,"Threshold 4",0.789618671
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",17,"Headroom 4",0.315762669
+chains_full,e605eb7a0c685c2c7e964735b5b44d28,"AudioUnit:Effects/aufx,mcmp,appl",18,"EQ 4",0.458210856
+chains_full,e6c0bfad7aae93a120a99b4f21285996,"AudioUnit:Effects/aufx,pmeq,appl",0,"Center Frequency",0.000000000
+chains_full,e6c0bfad7aae93a120a99b4f21285996,"AudioUnit:Effects/aufx,pmeq,appl",1,"Q",0.592242002
+chains_full,e6c0bfad7aae93a120a99b4f21285996,"AudioUnit:Effects/aufx,pmeq,appl",2,"Gain",0.481966108
+chains_latency,e67c94e0e8f3cb17c1bbee688d9c6404,"AudioUnit:Effects/aufx,lmtr,appl",0,"Attack Time",0.000000000
+chains_latency,e67c94e0e8f3cb17c1bbee688d9c6404,"AudioUnit:Effects/aufx,lmtr,appl",1,"Release Time",0.183057413
+chains_latency,e67c94e0e8f3cb17c1bbee688d9c6404,"AudioUnit:Effects/aufx,lmtr,appl",2,"Pre-Gain",0.642877340
+chains_latency,e63769135639038c62cd4282f8117072,"AudioUnit:Effects/aufx,lmtr,appl",0,"Attack Time",0.000000000
+chains_latency,e63769135639038c62cd4282f8117072,"AudioUnit:Effects/aufx,lmtr,appl",1,"Release Time",0.048541304
+chains_latency,e63769135639038c62cd4282f8117072,"AudioUnit:Effects/aufx,lmtr,appl",2,"Pre-Gain",0.558105171
+chains_latency,e6f23d46c47f3b0103df969c64857bdf,"AudioUnit:Effects/aufx,dely,appl",0,"Dry/Wet Mix",0.350886852
+chains_latency,e6f23d46c47f3b0103df969c64857bdf,"AudioUnit:Effects/aufx,dely,appl",1,"Delay Time",0.386851668
+chains_latency,e6f23d46c47f3b0103df969c64857bdf,"AudioUnit:Effects/aufx,dely,appl",2,"Feedback",0.734250009
+chains_latency,e6f23d46c47f3b0103df969c64857bdf,"AudioUnit:Effects/aufx,dely,appl",3,"Lowpass Cutoff Frequency",0.752283514
+chains_latency,e6ad127932c57277a5f1eab5d0f9874d,"AudioUnit:Effects/aufx,lmtr,appl",0,"Attack Time",0.000000000
+chains_latency,e6ad127932c57277a5f1eab5d0f9874d,"AudioUnit:Effects/aufx,lmtr,appl",1,"Release Time",0.279509097
+chains_latency,e6ad127932c57277a5f1eab5d0f9874d,"AudioUnit:Effects/aufx,lmtr,appl",2,"Pre-Gain",0.388560772

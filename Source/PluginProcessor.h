@@ -25,8 +25,18 @@ public:
     stsplit::ChainHost& getChains() noexcept { return chains; }
     stsplit::Engine& getEngine() noexcept { return engine; }
     juce::RangedAudioParameter& bandParam (int band, const juce::String& suffix) { return param (stsplit::ids::band (band, suffix)); }
-    /** What the hosted plug-ins change, for the "Changes" analyser: the summed bands just before and just after their
-        chains. After each band's and the global Mix, before Level / mute / solo, and latency-aligned with each other. */
+    /** What the hosted plug-ins change, for the "Changes" analyser: the summed bands (mono) just before and just after
+        their chains. "After" is dry + mix * (chain output - dry) with mix = band Mix * global Mix. Input gain is in both;
+        band Level, mute / solo and output gain are in neither, so a muted or un-soloed band still shows what its plug-ins
+        do. The two are latency-aligned with each other, and identical sample for sample where nothing is changed.
+
+        Off at first (AnalyzerSource::setActive (false)), unlike preAnalyzer / postAnalyzer: the taps run only while at
+        least one of them is active. Switch both on when the "Changes" view shows and off when it goes (also when the
+        editor closes). Nothing is written while off, so start with cleared displays.
+
+        To compare them sample by sample use the history taps, not the FIFOs (a FIFO drops samples on its own when it is
+        full): every block goes to chainInAnalyzer first, so with w = chainOutAnalyzer.getHistoryPosition(),
+        readFrom (w - n, ..., n) gives the same n samples from both. */
     st::AnalyzerSource chainInAnalyzer, chainOutAnalyzer;
 
     float getCrossover (int i) const noexcept { return crossovers[(size_t) i].get(); }
