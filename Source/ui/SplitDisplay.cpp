@@ -34,7 +34,7 @@ SplitDisplay::SplitDisplay (StSplitProcessor& p)
         xoverPos[(size_t) i].snap (proc.getCrossover (i));
     for (int b = 0; b < kMaxBands; ++b) heardAmt[(size_t) b].snap (isHeard (b) ? 1.0f : 0.0f);
     addChildComponent (scene);
-    setAnalyzerMode (defaultAnalyzerMode);
+    setAnalyzerMode (AnalyzerMode::off);   // the editor sets the real one
     proc.getChains().addListener (this);
     clock = std::make_unique<st::FrameClock> (*this, [this] (double dt) { frame (dt); });
 }
@@ -55,7 +55,7 @@ void SplitDisplay::setAnalyzerMode (AnalyzerMode m)
     proc.chainInAnalyzer.setActive (m == AnalyzerMode::changes);
     proc.chainOutAnalyzer.setActive (m == AnalyzerMode::changes);
     if (! plain) { preSpectrum.clear(); postSpectrum.clear(); }
-    if (m != AnalyzerMode::changes) changes.clear();
+    changes.clear();   // its taps stand still while off: start from nothing
     raster.markDirty();
     repaint();
 }

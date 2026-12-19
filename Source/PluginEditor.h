@@ -26,6 +26,8 @@ public:
     int getNumOpenPluginWindows() const noexcept { return (int) windows.size(); }
     void selectBand (int band);
     int getSelectedBand() const noexcept { return selectedBand; }
+    /** The analyser mode shown: what uiState "analyzer" holds, or "Post" (the old default) when it holds none. */
+    stsplit::SplitDisplay::AnalyzerMode getAnalyzerMode() const noexcept { return display.getAnalyzerMode(); }
     /** Runs the animations to their end (tests, where no display clock ticks). */
     void settle() { for (int i = 0; i < 90; ++i) display.frame (1.0 / 60.0); }
     stsplit::InsertStack& getStack (int band) noexcept { return *stacks[(size_t) band]; }
@@ -51,6 +53,7 @@ private:
     void paintBackground (juce::Graphics&, juce::Rectangle<int>) override;
     void animate (double dt);
     void drawBackdrop (juce::Graphics&);
+    void followStoredAnalyzerMode();
     float targetPanelX() const;
     int panelY() const;
     void addPluginTo (int band);

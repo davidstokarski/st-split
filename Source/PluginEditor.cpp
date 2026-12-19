@@ -50,16 +50,12 @@ StSplitEditor::StSplitEditor (StSplitProcessor& p)
     display.onFrame = [this] (double dt) { animate (dt); };
     display.onAddPluginRequested = [this] (int b) { addPluginTo (b); };
 
-    // A mode the session stored is kept; without one it is "Changes". Stored only when the user picks one.
-    using Mode = SplitDisplay::AnalyzerMode;
-    footer.onAnalyzerModeChosen = [this] (Mode m)
+    footer.onAnalyzerModeChosen = [this] (SplitDisplay::AnalyzerMode m)
     {
         proc.uiState.setProperty ("analyzer", (int) m, nullptr);
-        display.setAnalyzerMode (m);
+        followStoredAnalyzerMode();
     };
-    const auto mode = SplitDisplay::analyzerModeFrom ((int) proc.uiState.getProperty ("analyzer", (int) SplitDisplay::defaultAnalyzerMode));
-    footer.setAnalyzerMode (mode);
-    display.setAnalyzerMode (mode);
+    followStoredAnalyzerMode();
 
     panelFade.snap (1.0f);
     selectBand (juce::jlimit (0, kMaxBands - 1, (int) proc.uiState.getProperty ("selectedBand", 0)));
@@ -73,6 +69,17 @@ StSplitEditor::~StSplitEditor()
 {
     proc.getChains().removeListener (this);
     windows.clear();
+}
+
+void StSplitEditor::followStoredAnalyzerMode()
+{
+    // New instances hold "Changes" (see the processor's constructor); a session keeps its mode, and one that was saved
+    // without any shows "Post" as it did then.
+    using Mode = SplitDisplay::AnalyzerMode;
+    const auto mode = SplitDisplay::analyzerModeFrom ((int) proc.uiState.getProperty ("analyzer", (int) Mode::post));
+    if (mode == display.getAnalyzerMode()) return;
+    footer.setAnalyzerMode (mode);
+    display.setAnalyzerMode (mode);
 }
 
 void StSplitEditor::addPluginTo (int band)
@@ -123,6 +130,8 @@ int StSplitEditor::panelY() const
 
 void StSplitEditor::animate (double dt)
 {
+    followStoredAnalyzerMode();   // the host can restore a session while the window is open
+
     // the racks ride in their band columns (following the split as it glides)
     const bool dragging = isDragAndDropActive();
     for (int b = 0; b < kMaxBands; ++b)

@@ -20,6 +20,10 @@ StSplitProcessor::StSplitProcessor()
     chainInAnalyzer.setActive (false);
     chainOutAnalyzer.setActive (false);
 
+    // A new instance starts with the "Changes" analyser. Restoring a session replaces this with what it holds; an older
+    // one without a mode then shows what it always did ("Post", see StSplitEditor::followStoredAnalyzerMode).
+    uiState.setProperty ("analyzer", (int) SplitDisplay::AnalyzerMode::changes, nullptr);
+
     inGain.bind (apvts, ids::inputGain);
     outGain.bind (apvts, ids::outputGain);
     mix.bind (apvts, ids::mix);

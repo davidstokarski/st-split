@@ -22,7 +22,7 @@ private:
     StSplitProcessor& proc;
     st::FlatButton analyzer { "", "Spectrum analyser" };
     st::NumberBox input, mix, output;
-    AnalyzerMode analyzerMode = SplitDisplay::defaultAnalyzerMode;
+    AnalyzerMode analyzerMode = AnalyzerMode::off;
     int shownLatency = -1;
     std::vector<float> dividers;
     juce::Rectangle<int> latencyArea;

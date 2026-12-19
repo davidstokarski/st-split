@@ -31,9 +31,9 @@ public:
     void setSelectedBand (int b) { selected = b; }
     /** The numbers are stored in sessions (uiState "analyzer"): only ever add at the end. */
     enum class AnalyzerMode { off, post, preAndPost, changes };
-    static constexpr AnalyzerMode defaultAnalyzerMode = AnalyzerMode::changes;
     static AnalyzerMode analyzerModeFrom (int stored) noexcept { return (AnalyzerMode) juce::jlimit (0, 3, stored); }
     void setAnalyzerMode (AnalyzerMode);
+    AnalyzerMode getAnalyzerMode() const noexcept { return analyzerMode; }
 
     /** Current (animated) x-range of a band column. */
     juce::Range<float> getBandXRange (int band) const;

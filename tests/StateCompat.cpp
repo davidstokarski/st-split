@@ -852,6 +852,61 @@ void testOldBinaries (const Released& rel)
 } // namespace
 
 /** Returns the number of failures. Needs a ScopedJuceInitialiser_GUI. */
+/** Only new instances show the "Changes" analyser: a session shows the mode it holds, or "Post" if it was saved by a
+    released version without ever opening the editor. */
+static void testAnalyzerMode()
+{
+    std::cout << "  analyser mode\n";
+    using Mode = SplitDisplay::AnalyzerMode;
+    auto shown = [] (StSplitProcessor& p)
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        const auto mode = dynamic_cast<StSplitEditor&> (*ed).getAnalyzerMode();
+        const bool taps = p.chainInAnalyzer.isActive() && p.chainOutAnalyzer.isActive(), anyTap = p.chainInAnalyzer.isActive() || p.chainOutAnalyzer.isActive();
+        check (mode == Mode::changes ? taps : ! anyTap, "the chain taps run exactly while \"Changes\" shows");
+        return mode;
+    };
+
+    check ((int) Mode::off == 0 && (int) Mode::post == 1 && (int) Mode::preAndPost == 2 && (int) Mode::changes == 3, "the stored numbers of the modes");
+    juce::MemoryBlock fresh;
+    {
+        StSplitProcessor p;
+        check (shown (p) == Mode::changes, "a new instance shows Changes");
+        check (! p.chainInAnalyzer.isActive() && ! p.chainOutAnalyzer.isActive(), "closing the editor switches the taps off");
+        fresh = save (p);
+    }
+    {
+        StSplitProcessor p;
+        load (p, fresh);
+        check (shown (p) == Mode::changes, "... and again in its restored session");
+    }
+
+    int without = 0;
+    for (auto* v : versions)
+        for (auto* s : allStates)
+        {
+            const auto blob = fixture (juce::String (v) + "-" + s + ".vst3.gz");
+            const auto stored = uiIn (blob, "analyzer");
+            without += stored == "-" ? 1 : 0;
+            StSplitProcessor p;
+            load (p, blob);
+            const auto expected = stored == "-" ? Mode::post : (Mode) stored.getIntValue();
+            check (shown (p) == expected, juce::String (v) + " " + s + " shows the analyser mode the old version did (stored: " + stored + ")");
+            check (uiIn (save (p), "analyzer") == stored, juce::String (v) + " " + s + ": looking doesn't store another mode");
+        }
+    check (without > 0, "some of the old sessions hold no analyser mode");
+
+    // restored while the window is open
+    {
+        StSplitProcessor p;
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        auto& e = dynamic_cast<StSplitEditor&> (*ed);
+        load (p, fixture ("0.1.1-analyzer2.vst3.gz"));
+        e.settle();
+        check (e.getAnalyzerMode() == Mode::preAndPost, "a session restored while the window is open switches the analyser");
+    }
+}
+
 int runStateCompat()
 {
     std::cout << std::unitbuf << "State compatibility with released versions\n";   // shown up to the end even if something crashes
@@ -861,6 +916,7 @@ int runStateCompat()
     testParameters (released);
     testRanges (released);
     testStates (released);
+    testAnalyzerMode();
     testPresets (released);
     testOddStates (released);
     testSound();
