@@ -1,13 +1,13 @@
 #pragma once
-#include "Style.h"
+#include "BandKnob.h"
 
 namespace stsplit
 {
 
-/** The selected band's controls (FabFilter Saturn / ST Sat style): one small glass bar that glides under whichever
-    band is selected (the band's name and S / M live on the display). Band on/off sits on its top edge; Mix and a
-    ringed Level in the band's colour hang from it; a readout shows the chain (plug-ins, latency). One instance per
-    band selection: the editor rebuilds and cross-fades it when the selection changes. */
+/** The selected band's controls: power, Mix, Level and a readout of the chain (plug-ins, how many run, latency), all
+    in the band's colour. It lies on one pane of smoked glass that the editor glides under whichever band is selected;
+    one BandPanel per band selection, cross-faded when the selection changes. (The band's name and S / M live on the
+    display.) */
 class BandPanel : public juce::Component, private juce::Timer
 {
 public:
@@ -15,7 +15,9 @@ public:
 
     int getBand() const noexcept { return band; }
 
-    static constexpr int width = 306, height = 140, edgeHeight = 12;
+    /** The size of the glass. */
+    static constexpr int width = 300, height = 136;
+    static constexpr float cornerRadius = 16.0f;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -23,13 +25,11 @@ public:
 private:
     StSplitProcessor& proc;
     const int band;
-    std::unique_ptr<st::ToggleChip> power;
-    std::unique_ptr<st::Knob> mix, level;
-    juce::Rectangle<float> box;
-    juce::Rectangle<int> info;
-    juce::String shownInfo;
+    PowerTab power;
+    BandKnob mix, level;
+    juce::StringArray shownInfo;
 
-    juce::String infoText() const;
+    juce::StringArray infoLines() const;
     void timerCallback() override;
 };
 

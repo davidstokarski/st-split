@@ -1,4 +1,5 @@
 #pragma once
+#include "SplitDisplay.h"
 #include "Style.h"
 
 namespace stsplit
@@ -6,9 +7,10 @@ namespace stsplit
 
 class InsertStack;
 
-/** One hosted plug-in as a compact insert slot (Logic's mixer slots): the plug-in's name centred on a small grey
-    face. Hover reveals power (bypass) on the left and remove on the right. Click opens the plug-in's window,
-    Option-click bypasses, Cmd-click removes, drag reorders or moves it to the other band, right-click for more. */
+/** One hosted plug-in as a row of its band's rack: power icon (band colour while it runs), name, and on the right a
+    small level meter, or "Off" / "Not installed". Hovering swaps the right side for a remove button.
+    Click opens the plug-in's window, the power icon or Option-click bypasses, Cmd-click removes, drag reorders or
+    moves it to the other band, right-click for more. */
 class InsertSlot : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -16,6 +18,9 @@ public:
 
     const juce::String& getUid() const noexcept { return info.uid; }
     void setEditorOpen (bool b) { if (editorOpen != b) { editorOpen = b; repaint(); } }
+    void setHasDivider (bool b) { if (divider != b) { divider = b; repaint(); } }
+    /** Moves the meter and the hover light; `peak` = the plug-in's output peak since the last frame (linear). */
+    void tick (double dt, float peak);
 
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
@@ -29,19 +34,23 @@ private:
     enum class Part { none, power, body, remove };
     InsertStack& stack;
     ChainHost::SlotInfo info;
-    bool editorOpen = false, dragging = false;
+    bool editorOpen = false, dragging = false, divider = false, forDragImage = false;
     Part hoverPart = Part::none, downPart = Part::none;
+    st::Animated hoverAmt;
+    float meterDb = -100.0f, shownMeter = 0.0f;
 
     juce::Rectangle<float> powerBox() const;
     juce::Rectangle<float> removeBox() const;
+    juce::Rectangle<float> meterBox() const;
+    bool isRunning() const { return info.status == ChainHost::Status::ready && ! info.bypassed; }
     Part partAt (juce::Point<float>) const;
     void showContextMenu();
 };
 
 //==============================================================================
-/** A band's insert stack, drawn on the display inside the band's column: its plug-ins top to bottom (signal order)
-    plus an "Add" slot, which shows while the band is hovered or selected (or has no plug-ins yet). The whole
-    stack is a drop target for slots dragged from either band. The editor positions it over its band every frame. */
+/** A band's plug-in rack, lying on one pane of smoked glass (GlassPane) inside the band's column: its plug-ins top to
+    bottom (signal order), then "Add plug-in", which is always there until the band is full. The whole rack is a drop
+    target for rows dragged from either band. The editor positions it over its band every frame. */
 class InsertStack : public juce::Component, public juce::DragAndDropTarget, private ChainHost::Listener
 {
 public:
@@ -51,10 +60,14 @@ public:
     int getBand() const noexcept { return band; }
     StSplitProcessor& getProcessor() noexcept { return proc; }
 
-    /** Height needed for the current plug-ins plus the add slot. */
-    int getPreferredHeight() const;
-    /** Shows the add slot (band hovered or selected). */
-    void setRevealed (bool);
+    /** Height of the rack's glass (glides when plug-ins come and go). The component itself is taller while a row is
+        being dragged, so a short rack is easy to hit. */
+    int getGlassHeight() const { return juce::roundToInt (height.current); }
+    static constexpr int minDropHeight = 180;
+    /** The "Add plug-in" row (local coordinates); empty once the band is full. */
+    juce::Rectangle<int> getAddRowBounds() const { return showsAddSlot() ? slotBounds (slots.size()) : juce::Rectangle<int>(); }
+    /** Once per display frame: moves rows, meters and lights. */
+    void tick (double dt);
     void setOpenEditors (const juce::StringArray& uids);
 
     std::function<void (const juce::String& uid)> onOpenEditor;
@@ -77,19 +90,27 @@ public:
     void itemDragExit (const SourceDetails&) override;
     void itemDropped (const SourceDetails&) override;
 
-    static constexpr int slotHeight = 22, slotGap = 3;
+    /** A row is 25 px; a full rack shrinks its rows a little so it ends above the level pills' travel. */
+    static constexpr float rowHeight = 25.0f, padding = 2.4f, maxHeight = SplitDisplay::stackBottom - SplitDisplay::stackTop;
+    static constexpr float cornerRadius = 10.4f;
 
 private:
     StSplitProcessor& proc;
     const int band;
-    bool revealed = false, addHover = false, dragOver = false;
+    bool addHover = false;
+    st::Animated height, addAmt;
+    std::map<juce::String, st::Animated> rowY;   // by slot uid: a moved plug-in glides to its new row
     int dropIndex = -1;
     bool dropRefused = false;
     juce::StringArray openEditors;
     juce::OwnedArray<InsertSlot> slots;
 
+    int numRows() const { return juce::jmin (kMaxSlots, slots.size() + 1); }
+    float currentRowHeight() const { return juce::jmin (rowHeight, (maxHeight - 2.0f * padding) / (float) numRows()); }
+    float rowTop (int index) const { return padding + currentRowHeight() * (float) index; }
     juce::Rectangle<int> slotBounds (int index) const;
-    bool showsAddSlot() const;
+    bool showsAddSlot() const { return slots.size() < kMaxSlots; }
+    bool isAddRowAt (juce::Point<int> p) const { return getAddRowBounds().contains (p); }
     int indexForY (float y) const;
     void rebuild();
     void chainsChanged() override { rebuild(); }

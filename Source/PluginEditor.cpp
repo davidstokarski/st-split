@@ -10,6 +10,7 @@ StSplitEditor::StSplitEditor (StSplitProcessor& p)
       footer (p)
 {
     header.setProductName ("Split");
+    header.setLogoColour (st::Theme::get().text);
     header.extendSettingsMenu = [this] (juce::PopupMenu& m)
     {
         auto& catalog = proc.getChains().getCatalog();
@@ -29,12 +30,17 @@ StSplitEditor::StSplitEditor (StSplitProcessor& p)
 
     for (int b = 0; b < kMaxBands; ++b)
     {
+        stackGlass[(size_t) b] = std::make_unique<GlassPane> (*this, InsertStack::cornerRadius);
+        content.addAndMakeVisible (*stackGlass[(size_t) b]);
         auto stack = std::make_unique<InsertStack> (proc, b);
         stack->onOpenEditor = [this] (const juce::String& uid) { openPluginWindow (uid); };
         stack->onSelected = [this] (int band) { selectBand (band); };
         content.addAndMakeVisible (*stack);
         stacks[(size_t) b] = std::move (stack);
     }
+
+    panelGlass = std::make_unique<GlassPane> (*this, BandPanel::cornerRadius);
+    content.addAndMakeVisible (*panelGlass);
 
     content.addAndMakeVisible (footer);
     footer.setBufferedToImage (true);
@@ -44,12 +50,16 @@ StSplitEditor::StSplitEditor (StSplitProcessor& p)
     display.onFrame = [this] (double dt) { animate (dt); };
     display.onAddPluginRequested = [this] (int b) { addPluginTo (b); };
 
-    footer.onAnalyzerModeChanged = [this] (int m)
+    // A mode the session stored is kept; without one it is "Changes". Stored only when the user picks one.
+    using Mode = SplitDisplay::AnalyzerMode;
+    footer.onAnalyzerModeChosen = [this] (Mode m)
     {
-        proc.uiState.setProperty ("analyzer", m, nullptr);
-        display.setAnalyzerMode ((SplitDisplay::AnalyzerMode) juce::jlimit (0, 2, m));
+        proc.uiState.setProperty ("analyzer", (int) m, nullptr);
+        display.setAnalyzerMode (m);
     };
-    footer.setAnalyzerMode ((int) proc.uiState.getProperty ("analyzer", 1));
+    const auto mode = SplitDisplay::analyzerModeFrom ((int) proc.uiState.getProperty ("analyzer", (int) SplitDisplay::defaultAnalyzerMode));
+    footer.setAnalyzerMode (mode);
+    display.setAnalyzerMode (mode);
 
     panelFade.snap (1.0f);
     selectBand (juce::jlimit (0, kMaxBands - 1, (int) proc.uiState.getProperty ("selectedBand", 0)));
@@ -80,7 +90,7 @@ void StSplitEditor::selectBand (int band)
     display.setSelectedBand (selectedBand);
     if (! changed) return;
 
-    // The band panel glides to the new band; the old one cross-fades out (ST Sat / Saturn).
+    // The glass glides to the new band and the controls on it cross-fade (ST Sat / Saturn).
     const bool animateChange = bandPanel != nullptr;
     if (animateChange)
     {
@@ -108,34 +118,38 @@ float StSplitEditor::targetPanelX() const
 
 int StSplitEditor::panelY() const
 {
-    return juce::roundToInt ((float) display.getBottom() - SplitDisplay::scaleHeight) - BandPanel::height - 4;
+    return juce::roundToInt ((float) display.getBottom() - SplitDisplay::scaleHeight) - BandPanel::height - 7;
 }
 
 void StSplitEditor::animate (double dt)
 {
-    // insert stacks ride in their band columns (following the split as it glides)
-    const int hovered = display.getHoveredBand();
+    // the racks ride in their band columns (following the split as it glides)
+    const bool dragging = isDragAndDropActive();
     for (int b = 0; b < kMaxBands; ++b)
     {
         auto& s = *stacks[(size_t) b];
-        s.setBounds (display.getStackArea (b, s.getPreferredHeight()) + display.getPosition());
-        s.setRevealed (b == hovered || b == selectedBand || s.isMouseOver (true));
+        s.tick (dt);
+        const auto glass = display.getStackArea (b, s.getGlassHeight()) + display.getPosition();
+        stackGlass[(size_t) b]->setGlassBounds (glass);
+        s.setBounds (dragging ? glass.withHeight (juce::jmax (glass.getHeight(), InsertStack::minDropHeight)) : glass);
     }
 
     if (bandPanel == nullptr) return;
     panelX.setTarget (targetPanelX());
-    if (dt <= 0.0) panelX.snap (panelX.target);
-    else           panelX.tick (dt, 11.0f);
+    if (dt <= 0.0 && outgoingPanel == nullptr) panelX.snap (panelX.target);
+    else panelX.tick (dt, 11.0f);
     panelFade.setTarget (1.0f);
     panelFade.tick (dt, 14.0f);
-    bandPanel->setBounds (juce::roundToInt (panelX.current), panelY() + juce::roundToInt ((1.0f - panelFade.current) * 8.0f),
-                          BandPanel::width, BandPanel::height);
+    const juce::Rectangle<int> panel (juce::roundToInt (panelX.current), panelY(), BandPanel::width, BandPanel::height);
+    panelGlass->setGlassBounds (panel);
+    bandPanel->setBounds (panel);
     bandPanel->setAlpha (panelFade.current);
 
     if (outgoingPanel != nullptr)
     {
+        outgoingPanel->setBounds (panel);
         outgoingFade.setTarget (0.0f);
-        if (! outgoingFade.tick (dt, 18.0f) || outgoingFade.current < 0.02f) outgoingPanel.reset();
+        if (! outgoingFade.tick (dt, 22.0f) || outgoingFade.current < 0.02f) outgoingPanel.reset();
         else outgoingPanel->setAlpha (outgoingFade.current);
     }
 }
@@ -185,21 +199,45 @@ void StSplitEditor::updateOpenEditors()
     for (auto& s : stacks) s->setOpenEditors (open);
 }
 
-void StSplitEditor::paintBackground (juce::Graphics& g, juce::Rectangle<int> area)
+void StSplitEditor::paintBackground (juce::Graphics& g, juce::Rectangle<int>)
 {
-    // static: render once per physical scale, blit afterwards (it sits behind everything that animates)
-    const float pixelScale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
-    const auto full = getContent().getLocalBounds();
-    if (backdrop.isNull() || std::abs (pixelScale - backdropScale) > 0.01f)
+    drawBackdrop (g);
+}
+
+void StSplitEditor::paintGlassBackdrop (juce::Graphics& g, juce::Rectangle<int>)
+{
+    g.addTransform (juce::AffineTransform::translation ((float) -display.getX(), (float) -display.getY()));
+    drawBackdrop (g);
+}
+
+void StSplitEditor::drawBackdrop (juce::Graphics& g)
+{
+    // Static: rendered once per physical scale, blitted afterwards (it sits behind everything that animates).
+    const float wanted = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const auto full = getContent().getLocalBounds().toFloat();
+    if (backdrop.isNull() || std::abs (wanted - backdropScale) > 0.01f)
     {
-        backdropScale = pixelScale;
-        backdrop = juce::Image (juce::Image::RGB, juce::roundToInt ((float) full.getWidth() * pixelScale),
-                                juce::roundToInt ((float) full.getHeight() * pixelScale), false);
-        juce::Graphics bg (backdrop);
-        bg.addTransform (juce::AffineTransform::scale (pixelScale));
-        style::paintBackdrop (bg, full.toFloat());
+        backdropScale = wanted;
+        backdrop = juce::Image (juce::Image::RGB, juce::jmax (1, juce::roundToInt (full.getWidth() * wanted)),
+                                juce::jmax (1, juce::roundToInt (full.getHeight() * wanted)), false);
+        {
+            juce::Graphics bg (backdrop);
+            bg.addTransform (juce::AffineTransform::scale (wanted));
+            style::paintBackdrop (bg, full, (float) headerHeight);
+        }
+        // a trace of noise, so the long dark gradient shows no bands
+        juce::Random rng (0x5717);
+        juce::Image::BitmapData bd (backdrop, juce::Image::BitmapData::readWrite);
+        for (int y = 0; y < bd.height; ++y)
+            for (int x = 0; x < bd.width; ++x)
+            {
+                auto* p = bd.getPixelPointer (x, y);
+                const int n = (int) std::floor (rng.nextFloat() + rng.nextFloat());   // 0 or 1
+                for (int c = 0; c < 3; ++c) p[c] = (juce::uint8) juce::jmin (255, p[c] + n);
+            }
     }
-    g.drawImage (backdrop, area.toFloat(), juce::RectanglePlacement::stretchToFit);
+    g.setOpacity (1.0f);
+    g.drawImage (backdrop, full, juce::RectanglePlacement::stretchToFit);
 }
 
 void StSplitEditor::layout (juce::Rectangle<int>)

@@ -1,15 +1,17 @@
 #pragma once
 #include "PluginProcessor.h"
 #include "ui/SplitDisplay.h"
+#include "ui/Glass.h"
 #include "ui/InsertStack.h"
 #include "ui/BandPanel.h"
 #include "ui/Footer.h"
 #include "ui/PluginWindow.h"
 
-/** FabFilter-style layout: the whole window is the split display. Each band's insert stack rides in its column
-    (following the split as it moves), the selected band's panel glides underneath it and cross-fades when the
-    selection changes, and the footer tray holds the global settings. */
-class StSplitEditor : public st::EditorBase, private stsplit::ChainHost::Listener
+/** FabFilter-style layout: the whole window is the split display. Each band's plug-in rack rides in its column
+    (following the split as it moves), the selected band's panel glides underneath it, its controls cross-fading when
+    the selection changes, and the footer holds the global settings. Racks, panel and plug-in browser lie on smoked
+    glass (GlassPane) that shows the display's scene behind it. */
+class StSplitEditor : public st::EditorBase, public stsplit::GlassBackground, private stsplit::ChainHost::Listener
 {
 public:
     explicit StSplitEditor (StSplitProcessor&);
@@ -23,12 +25,20 @@ public:
     void closePluginWindow (const juce::String& uid);
     int getNumOpenPluginWindows() const noexcept { return (int) windows.size(); }
     void selectBand (int band);
+    int getSelectedBand() const noexcept { return selectedBand; }
+    /** Runs the animations to their end (tests, where no display clock ticks). */
+    void settle() { for (int i = 0; i < 90; ++i) display.frame (1.0 / 60.0); }
     stsplit::InsertStack& getStack (int band) noexcept { return *stacks[(size_t) band]; }
+
+    juce::Component& getGlassScene() override { return display.getScene(); }
+    void paintGlassBackdrop (juce::Graphics&, juce::Rectangle<int> area) override;
 
 private:
     StSplitProcessor& proc;
     stsplit::SplitDisplay display;
     std::array<std::unique_ptr<stsplit::InsertStack>, stsplit::kMaxBands> stacks;
+    std::array<std::unique_ptr<stsplit::GlassPane>, stsplit::kMaxBands> stackGlass;
+    std::unique_ptr<stsplit::GlassPane> panelGlass;
     std::unique_ptr<stsplit::BandPanel> bandPanel, outgoingPanel;
     st::Animated panelX, panelFade, outgoingFade;
     stsplit::FooterBar footer;
@@ -40,6 +50,7 @@ private:
     void layout (juce::Rectangle<int> body) override;
     void paintBackground (juce::Graphics&, juce::Rectangle<int>) override;
     void animate (double dt);
+    void drawBackdrop (juce::Graphics&);
     float targetPanelX() const;
     int panelY() const;
     void addPluginTo (int band);

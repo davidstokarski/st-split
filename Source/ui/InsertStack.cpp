@@ -7,15 +7,8 @@ namespace stsplit
 namespace
 {
     const juce::String dragPrefix = "st-split-slot:";
-    juce::String ellipsis() { return juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xa6")); }
 
-    // Compact insert-slot faces (Logic's mixer): neutral greys a step above the display, no hardware gradient.
-    juce::Colour slotFace (bool bypassed, bool hover)
-    {
-        const auto& t = st::Theme::get();
-        auto c = bypassed ? t.bg3 : t.buttonBottom;
-        return hover ? c.brighter (0.12f) : c;
-    }
+    constexpr float meterMinDb = -54.0f, meterFallDb = 26.0f;   // per second
 }
 
 //==============================================================================
@@ -35,12 +28,17 @@ InsertSlot::InsertSlot (InsertStack& s, const ChainHost::SlotInfo& i) : stack (s
 
 juce::Rectangle<float> InsertSlot::powerBox() const
 {
-    return juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ 12.0f, (float) getHeight() * 0.5f });
+    return juce::Rectangle<float> (13.0f, 13.0f).withCentre ({ 13.6f, (float) getHeight() * 0.5f });
 }
 
 juce::Rectangle<float> InsertSlot::removeBox() const
 {
-    return juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ (float) getWidth() - 12.0f, (float) getHeight() * 0.5f });
+    return juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ (float) getWidth() - 18.0f, (float) getHeight() * 0.5f });
+}
+
+juce::Rectangle<float> InsertSlot::meterBox() const
+{
+    return juce::Rectangle<float> (27.2f, 2.4f).withCentre ({ (float) getWidth() - 12.8f - 13.6f, (float) getHeight() * 0.5f });
 }
 
 InsertSlot::Part InsertSlot::partAt (juce::Point<float> p) const
@@ -51,42 +49,100 @@ InsertSlot::Part InsertSlot::partAt (juce::Point<float> p) const
     return Part::body;
 }
 
+void InsertSlot::tick (double dt, float peak)
+{
+    hoverAmt.setTarget (isMouseOver (true) && ! dragging ? 1.0f : 0.0f);
+    if (hoverAmt.tick (dt, 18.0f)) repaint();
+
+    meterDb = juce::jmax (-100.0f, meterDb - meterFallDb * (float) dt, isRunning() ? juce::Decibels::gainToDecibels (peak, -100.0f) : -100.0f);
+    const float v = juce::jlimit (0.0f, 1.0f, (meterDb - meterMinDb) / -meterMinDb);
+    if (std::abs (v - shownMeter) * meterBox().getWidth() > 0.2f || (v <= 0.0f && shownMeter > 0.0f))
+    {
+        shownMeter = v;
+        repaint (meterBox().expanded (1.5f).getSmallestIntegerContainer());
+    }
+}
+
 void InsertSlot::paint (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
-    const bool hover = isMouseOver (true) && ! dragging;
-    const bool failed = info.status == ChainHost::Status::failed;
-    const bool loading = info.status == ChainHost::Status::loading;
-    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    const auto white = juce::Colours::white;
+    const auto colour = getBandColour (stack.getBand());
+    const bool failed = info.status == ChainHost::Status::failed, loading = info.status == ChainHost::Status::loading;
+    const float hover = hoverAmt.current;
+    const auto r = getLocalBounds().toFloat();
 
-    g.setColour (slotFace (info.bypassed || dragging, hover));
-    g.fillRoundedRectangle (r, 4.0f);
-    g.setColour (juce::Colours::white.withAlpha (info.bypassed ? 0.03f : 0.07f));
-    g.fillRect (r.getX() + 4.0f, r.getY() + 0.5f, r.getWidth() - 8.0f, 1.0f);
-    g.setColour (editorOpen ? getBandColour (stack.getBand()).withAlpha (0.9f) : juce::Colours::black.withAlpha (0.35f));
-    g.drawRoundedRectangle (r, 4.0f, 1.0f);
+    if (forDragImage)
+    {
+        g.setColour (t.bg3.withAlpha (0.96f));
+        g.fillRoundedRectangle (r, 7.0f);
+        g.setColour (white.withAlpha (0.2f));
+        g.drawRoundedRectangle (r.reduced (0.5f), 6.5f, 1.0f);
+    }
+    else if (divider)
+    {
+        g.setColour (white.withAlpha (0.08f));
+        g.fillRect (11.2f, 0.0f, r.getWidth() - 22.4f, 0.8f);
+    }
 
-    // name, centred; leaves room for the hover buttons
-    auto text = r.reduced (hover ? 22.0f : 8.0f, 0.0f);
+    // a row lights up under the pointer, and stays faintly lit while its plug-in's window is open
+    const auto light = r.reduced (3.5f, 1.8f);
+    if (editorOpen && ! forDragImage)
+    {
+        g.setColour (colour.withAlpha (0.13f));
+        g.fillRoundedRectangle (light, 6.4f);
+    }
+    if (hover > 0.01f && ! forDragImage)
+    {
+        g.setColour (white.withAlpha (0.055f * hover));
+        g.fillRoundedRectangle (light, 6.4f);
+    }
+
+    const float seen = dragging && ! forDragImage ? 0.35f : 1.0f;
+    const bool hotPower = hoverPart == Part::power, hotRemove = hoverPart == Part::remove;
+    const auto off = t.textFaint.interpolatedWith (t.bg1, 0.2f);
+    const auto powerInk = failed ? t.danger : info.bypassed || loading ? (hotPower ? t.text : off) : colour.interpolatedWith (white, hotPower ? 0.45f : 0.1f);
+    st::icons::draw (g, st::icons::Icon::power, powerBox(), powerInk.withMultipliedAlpha (seen), 1.75f);
+
+    // right side: meter or state, replaced by the remove button while hovered
+    auto text = r.withTrimmedLeft (28.8f).withTrimmedRight (46.0f);
+    const auto state = failed ? juce::String ("Not installed") : info.bypassed ? juce::String ("Off") : juce::String();
+    const bool removable = hover > 0.5f && ! forDragImage;
+    g.setFont (st::fonts::medium (11.0f));
+    const float stateW = state.isEmpty() ? 0.0f : st::fonts::stringWidth (g.getCurrentFont(), state) + 2.0f;
+    const bool roomForState = r.getWidth() - 28.8f - 20.0f - stateW > 58.0f;   // else the tooltip says it
+    if (removable)
+    {
+        g.setOpacity (1.0f);
+        st::icons::draw (g, st::icons::Icon::close, removeBox(), (hotRemove ? t.text : style::quietInk()).withMultipliedAlpha ((hover - 0.5f) * 2.0f), 1.9f);
+        text = r.withTrimmedLeft (28.8f).withTrimmedRight (32.0f);
+    }
+    else if (state.isNotEmpty())
+    {
+        text = r.withTrimmedLeft (28.8f).withTrimmedRight (roomForState ? 20.0f + stateW : 12.0f);
+        if (roomForState)
+        {
+            g.setColour ((failed ? t.danger : t.textFaint).withMultipliedAlpha (seen));
+            g.drawText (state, r.withTrimmedRight (12.8f), juce::Justification::centredRight, false);
+        }
+    }
+    else if (! loading)
+    {
+        const auto m = meterBox();
+        g.setColour (juce::Colours::black.withAlpha (0.42f * seen));
+        g.fillRoundedRectangle (m, 1.2f);
+        if (shownMeter > 0.0f)
+        {
+            g.setColour (colour.withAlpha (0.88f * seen));
+            g.fillRoundedRectangle (m.withWidth (juce::jmax (2.4f, m.getWidth() * shownMeter)), 1.2f);
+        }
+    }
+
     auto name = info.name;
-    if (loading) name << "  " << ellipsis();
-    g.setFont (st::fonts::medium (11.5f));
-    g.setColour (failed ? t.danger.brighter (0.2f) : t.text.withAlpha (info.bypassed ? 0.4f : 0.92f));
-    g.drawFittedText (name, text.toNearestInt(), juce::Justification::centred, 1, 0.85f);
-
-    if (hover)
-    {
-        st::icons::draw (g, st::icons::Icon::power, powerBox(),
-                         info.bypassed ? t.text.withAlpha (hoverPart == Part::power ? 0.8f : 0.45f)
-                                       : getBandColour (stack.getBand()).brighter (hoverPart == Part::power ? 0.3f : 0.0f), 1.6f);
-        st::icons::draw (g, st::icons::Icon::close, removeBox().reduced (1.5f),
-                         hoverPart == Part::remove ? t.danger.brighter (0.3f) : t.text.withAlpha (0.55f), 1.5f);
-    }
-    else if (info.bypassed)
-    {
-        // bypassed slots keep a small power mark so the state reads without hovering
-        st::icons::draw (g, st::icons::Icon::power, powerBox().reduced (1.0f), t.text.withAlpha (0.3f), 1.4f);
-    }
+    if (loading) name << "  " << style::ellipsis();
+    g.setFont (st::fonts::semibold (12.8f));
+    g.setColour ((failed ? t.danger : info.bypassed || loading ? off : t.text).withMultipliedAlpha (seen));
+    g.drawText (name, text, juce::Justification::centredLeft, true);
 }
 
 void InsertSlot::mouseMove (const juce::MouseEvent& e)
@@ -108,7 +164,9 @@ void InsertSlot::mouseDrag (const juce::MouseEvent& e)
     if (downPart != Part::body || dragging || e.getDistanceFromDragStart() < 5) return;
     if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this))
     {
+        forDragImage = true;
         auto image = createComponentSnapshot (getLocalBounds(), true, 2.0f);
+        forDragImage = false;
         image.multiplyAllAlphas (0.9f);
         dragging = true;
         container->startDragging (dragPrefix + info.uid, this, juce::ScaledImage (image, 2.0));
@@ -152,10 +210,10 @@ void InsertSlot::showContextMenu()
         if (other != band)
             m.addItem ("Move to " + getBandName (other) + " band", chains.canAdd (other), false,
                        [&chains, uid, other, safe] { if (safe != nullptr) chains.moveSlot (uid, other, kMaxSlots); });
-    m.addItem ("Replace with" + ellipsis(), [self = juce::Component::SafePointer<InsertSlot> (this), &chains, uid, safe, name = info.name]
+    m.addItem ("Replace with" + style::ellipsis(), [self = juce::Component::SafePointer<InsertSlot> (this), &chains, uid, safe, name = info.name]
     {
         if (safe == nullptr || self == nullptr) return;
-        PluginBrowser::show (*self, self->getLocalBounds(), chains.getCatalog(), "Replace", name,
+        PluginBrowser::show (*self, self->getLocalBounds(), chains.getCatalog(), safe->getBand(), "Replace", name,
                              [&chains, uid, safe] (const juce::PluginDescription& d) { if (safe != nullptr) chains.replacePlugin (uid, d); });
     });
     m.addSeparator();
@@ -169,6 +227,9 @@ InsertStack::InsertStack (StSplitProcessor& p, int b) : proc (p), band (b)
     setOpaque (false);
     proc.getChains().addListener (this);
     rebuild();
+    height.snap (height.target);
+    for (auto& [uid, y] : rowY) y.snap (y.target);
+    resized();
 }
 
 InsertStack::~InsertStack()
@@ -176,23 +237,17 @@ InsertStack::~InsertStack()
     proc.getChains().removeListener (this);
 }
 
-bool InsertStack::showsAddSlot() const
+void InsertStack::tick (double dt)
 {
-    return slots.size() < kMaxSlots && (revealed || dragOver || slots.isEmpty() || addHover);
-}
+    const bool gliding = height.tick (dt, 16.0f);
+    bool moving = gliding;
+    for (auto& [uid, y] : rowY) moving |= y.tick (dt, 16.0f);
+    if (moving) { resized(); repaint(); }
 
-int InsertStack::getPreferredHeight() const
-{
-    // The add slot's space is always reserved so revealing it never moves anything.
-    const int n = juce::jmin (kMaxSlots, slots.size() + 1);
-    return n * (slotHeight + slotGap) - slotGap;
-}
+    addAmt.setTarget (addHover ? 1.0f : 0.0f);
+    if (addAmt.tick (dt, 18.0f)) repaint();
 
-void InsertStack::setRevealed (bool b)
-{
-    if (revealed == b) return;
-    revealed = b;
-    repaint();
+    for (auto* s : slots) s->tick (dt, proc.getChains().readSlotPeak (s->getUid()));
 }
 
 void InsertStack::setOpenEditors (const juce::StringArray& uids)
@@ -204,12 +259,25 @@ void InsertStack::setOpenEditors (const juce::StringArray& uids)
 void InsertStack::rebuild()
 {
     slots.clear();
-    for (auto& s : proc.getChains().getSlots (band))
+    std::map<juce::String, st::Animated> kept;
+    const auto infos = proc.getChains().getSlots (band);
+    for (auto& s : infos)
     {
         auto* slot = slots.add (new InsertSlot (*this, s));
         slot->setEditorOpen (openEditors.contains (s.uid));
+        slot->setHasDivider (slots.size() > 1);
         addAndMakeVisible (slot);
     }
+    for (int i = 0; i < slots.size(); ++i)
+    {
+        const auto& uid = slots[i]->getUid();
+        auto& y = kept[uid];
+        if (auto it = rowY.find (uid); it != rowY.end()) y = it->second;
+        else y.snap (rowTop (i));
+        y.setTarget (rowTop (i));
+    }
+    rowY = std::move (kept);
+    height.setTarget (2.0f * padding + currentRowHeight() * (float) numRows());
     resized();
     repaint();
 }
@@ -222,7 +290,7 @@ void InsertStack::showAddMenu (int index, juce::Component* target)
     const auto hi = band < kMaxBands - 1 ? st::params::formatHz (proc.getCrossover (band)) : juce::String();
     auto& anchor = target != nullptr ? *target : *static_cast<juce::Component*> (this);
     const auto area = target != nullptr ? target->getLocalBounds() : slotBounds (juce::jmin (slots.size(), kMaxSlots - 1));
-    PluginBrowser::show (anchor, area, proc.getChains().getCatalog(), "Add to " + getBandName (band),
+    PluginBrowser::show (anchor, area, proc.getChains().getCatalog(), band, "Add to " + getBandName (band),
                          lo.isEmpty() ? "below " + hi : hi.isEmpty() ? "above " + lo : lo + " - " + hi,
                          [safe, index] (const juce::PluginDescription& d)
     {
@@ -237,76 +305,78 @@ void InsertStack::showAddMenu (int index, juce::Component* target)
 
 juce::Rectangle<int> InsertStack::slotBounds (int index) const
 {
-    return { 0, index * (slotHeight + slotGap), getWidth(), slotHeight };
+    const int y = juce::roundToInt (rowTop (index));
+    return { 0, y, getWidth(), juce::roundToInt (rowTop (index + 1)) - y };
 }
 
 void InsertStack::resized()
 {
     for (int i = 0; i < slots.size(); ++i)
-        slots[i]->setBounds (slotBounds (i));
+    {
+        const auto it = rowY.find (slots[i]->getUid());
+        const auto row = slotBounds (i);
+        slots[i]->setBounds (row.withY (it != rowY.end() ? juce::roundToInt (it->second.current) : row.getY()));
+    }
 }
 
 bool InsertStack::hitTest (int x, int y)
 {
-    // Only the slots (and a visible add slot) take the mouse: the display underneath stays usable.
-    if (auto* c = juce::DragAndDropContainer::findParentDragContainerFor (this))
-        if (c->isDragAndDropActive()) return true;
-    const int used = slots.size() + (showsAddSlot() ? 1 : 0);
-    return used > 0 && juce::Rectangle<int> (0, 0, getWidth(), slotBounds (used - 1).getBottom()).contains (x, y);
+    // Only the rack itself takes the mouse: the display underneath stays usable.
+    if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this))
+        if (container->isDragAndDropActive()) return true;
+    return juce::Rectangle<int> (0, 0, getWidth(), getGlassHeight()).contains (x, y);
 }
 
 void InsertStack::paint (juce::Graphics& g)
 {
     if (! showsAddSlot()) return;
     const auto& t = st::Theme::get();
-    auto s = slotBounds (slots.size()).toFloat().reduced (0.5f);
-    g.setColour (juce::Colours::black.withAlpha (addHover ? 0.35f : 0.25f));
-    g.fillRoundedRectangle (s, 4.0f);
-    juce::Path outline, dashed;
-    outline.addRoundedRectangle (s, 4.0f);
-    const float dashes[] = { 3.0f, 3.0f };
-    juce::PathStrokeType (1.0f).createDashedStroke (dashed, outline, dashes, 2);
-    g.setColour (juce::Colours::white.withAlpha (addHover ? 0.32f : 0.16f));
-    g.fillPath (dashed);
-
-    const auto c = addHover ? t.text : t.textDim;
-    const auto label = juce::String ("Add plug-in");
-    g.setFont (st::fonts::medium (11.5f));
-    const float w = 14.0f + st::fonts::stringWidth (g.getCurrentFont(), label);
-    auto row = s.withSizeKeepingCentre (juce::jmin (s.getWidth() - 8.0f, w), s.getHeight());
-    st::icons::draw (g, st::icons::Icon::plus, juce::Rectangle<float> (9.0f, 9.0f).withCentre ({ row.getX() + 4.5f, row.getCentreY() }), c, 1.6f);
-    g.setColour (c);
-    g.drawText (label, row.withTrimmedLeft (14.0f), juce::Justification::centredLeft, true);
+    const auto row = slotBounds (slots.size()).toFloat();
+    const float hover = addAmt.current;
+    if (! slots.isEmpty())
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.08f));
+        g.fillRect (11.2f, row.getY(), row.getWidth() - 22.4f, 0.8f);
+    }
+    if (hover > 0.01f)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.055f * hover));
+        g.fillRoundedRectangle (row.reduced (3.5f, 1.8f), 6.4f);
+    }
+    const auto ink = t.textDim.interpolatedWith (t.text, hover);
+    st::icons::draw (g, st::icons::Icon::plus, juce::Rectangle<float> (13.0f, 13.0f).withCentre ({ 13.6f, row.getCentreY() }), ink, 1.75f);
+    g.setColour (ink);
+    g.setFont (st::fonts::semibold (12.4f));
+    g.drawText ("Add plug-in", row.withTrimmedLeft (28.8f), juce::Justification::centredLeft, true);
 }
 
 void InsertStack::paintOverChildren (juce::Graphics& g)
 {
     if (dropIndex < 0) return;
-    const float y = (float) slotBounds (dropIndex).getY() - (float) slotGap * 0.5f - 1.0f;
+    const float y = juce::jmax (1.0f, rowTop (dropIndex) - 1.0f);
     g.setColour (dropRefused ? st::Theme::get().danger : getBandColour (band));
-    g.fillRoundedRectangle (0.0f, juce::jmax (0.0f, y), (float) getWidth(), 2.0f, 1.0f);
+    g.fillRoundedRectangle (8.0f, y, (float) getWidth() - 16.0f, 2.0f, 1.0f);
 }
 
 void InsertStack::mouseMove (const juce::MouseEvent& e)
 {
-    const bool over = showsAddSlot() && slotBounds (slots.size()).contains (e.getPosition());
+    const bool over = isAddRowAt (e.getPosition());
     if (over != addHover)
     {
         addHover = over;
         setMouseCursor (over ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
-        repaint();
     }
 }
 
 void InsertStack::mouseExit (const juce::MouseEvent&)
 {
-    if (addHover) { addHover = false; repaint(); }
+    addHover = false;
 }
 
 void InsertStack::mouseUp (const juce::MouseEvent& e)
 {
-    if (onSelected) onSelected (band);
-    if (showsAddSlot() && slotBounds (slots.size()).contains (e.getPosition()) && slotBounds (slots.size()).contains (e.getMouseDownPosition()))
+    if (onSelected) onSelected (band);   // the browser below adds to this band, whichever one was selected
+    if (isAddRowAt (e.getPosition()) && isAddRowAt (e.getMouseDownPosition()))
         showAddMenu (slots.size(), nullptr);
 }
 
@@ -326,7 +396,6 @@ bool InsertStack::isInterestedInDragSource (const SourceDetails& d)
 
 void InsertStack::itemDragEnter (const SourceDetails& d)
 {
-    dragOver = true;
     itemDragMove (d);
 }
 
@@ -346,7 +415,6 @@ void InsertStack::itemDragMove (const SourceDetails& d)
 
 void InsertStack::itemDragExit (const SourceDetails&)
 {
-    dragOver = false;
     dropIndex = -1;
     repaint();
 }
@@ -355,7 +423,6 @@ void InsertStack::itemDropped (const SourceDetails& d)
 {
     const auto uid = d.description.toString().fromFirstOccurrenceOf (dragPrefix, false, false);
     const int idx = dropIndex >= 0 ? dropIndex : slots.size();
-    dragOver = false;
     dropIndex = -1;
     repaint();
     if (onSelected) onSelected (band);

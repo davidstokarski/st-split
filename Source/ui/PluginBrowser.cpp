@@ -11,7 +11,31 @@ namespace
         return p;
     }
 
-    juce::String ellipsis() { return juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xa6")); }
+    /** The search field: a rounded well with a magnifier (the editor's own look has neither). */
+    struct SearchLook : st::LookAndFeel
+    {
+        static constexpr int textIndent = 33;
+        void fillTextEditorBackground (juce::Graphics& g, int w, int h, juce::TextEditor&) override
+        {
+            const auto& t = st::Theme::get();
+            const auto r = juce::Rectangle<int> (w, h).toFloat().reduced (0.5f);
+            g.setColour (style::wellFill().withAlpha (0.7f));
+            g.fillRoundedRectangle (r, 8.8f);
+            const juce::Point<float> c (19.0f, r.getCentreY() - 0.8f);
+            juce::Path lens;
+            lens.addEllipse (juce::Rectangle<float> (8.4f, 8.4f).withCentre (c));
+            lens.startNewSubPath (c.translated (3.2f, 3.2f));
+            lens.lineTo (c.translated (6.2f, 6.2f));
+            g.setColour (t.textDim);
+            g.strokePath (lens, juce::PathStrokeType (1.25f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        void drawTextEditorOutline (juce::Graphics& g, int w, int h, juce::TextEditor& ed) override
+        {
+            g.setColour (juce::Colours::white.withAlpha (ed.hasKeyboardFocus (true) ? 0.2f : 0.12f));
+            g.drawRoundedRectangle (juce::Rectangle<int> (w, h).toFloat().reduced (0.9f), 8.4f, 0.8f);
+        }
+    };
+    SearchLook& searchLook() { static SearchLook look; return look; }
 
     /** 0 = name starts with the query, 1 = a word of the name does, 2 = the name contains it, 3 = maker / format only. */
     int rank (const juce::PluginDescription& d, const juce::String& query)
@@ -74,7 +98,9 @@ struct PluginBrowser::List : juce::Component
     std::vector<Row> rows;
     int highlight = -1, hoverRow = -1;
     std::function<void (const juce::PluginDescription&)> onChoose;
-    static constexpr int rowHeight = 26, headerHeight = 24;
+    static constexpr int rowHeight = 28, headerHeight = 25;
+    static constexpr float textX = 12.8f;
+    juce::Colour colour;
 
     int rowY (int i) const
     {
@@ -122,36 +148,41 @@ struct PluginBrowser::List : juce::Component
 
             if (row.isHeader)
             {
-                st::paint::caption (g, row.header, r.toFloat().withTrimmedLeft (10.0f).withTrimmedTop (6.0f), t.textFaint,
-                                    juce::Justification::centredLeft, 9.5f);
+                g.setFont (st::fonts::semibold (11.4f));
+                g.setColour (t.textFaint);
+                g.drawText (row.header, r.toFloat().withTrimmedLeft (textX).withTrimmedTop (6.0f), juce::Justification::centredLeft, true);
                 continue;
             }
 
-            auto rf = r.toFloat().reduced (2.0f, 1.0f);
-            if (i == highlight || i == hoverRow)
+            const auto rf = r.toFloat().withTrimmedBottom (2.4f).reduced (0.5f, 0.0f);
+            if (i == highlight)
             {
-                g.setColour (juce::Colours::white.withAlpha (i == highlight ? 0.09f : 0.05f));
-                g.fillRoundedRectangle (rf, 4.0f);
-                if (i == highlight)
-                {
-                    g.setColour (t.accent);
-                    g.fillRoundedRectangle (rf.withWidth (2.5f).reduced (0.0f, 5.0f), 1.0f);
-                }
+                g.setColour (colour.interpolatedWith (t.bg1, 0.78f).withAlpha (0.9f));
+                g.fillRoundedRectangle (rf, 7.2f);
+                g.setColour (colour.withAlpha (0.35f));
+                g.drawRoundedRectangle (rf.reduced (0.4f), 6.8f, 0.8f);
+            }
+            else if (i == hoverRow)
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.05f));
+                g.fillRoundedRectangle (rf, 7.2f);
             }
 
-            auto text = rf.reduced (10.0f, 0.0f);
+            auto text = rf.withTrimmedLeft (textX).withTrimmedRight (textX + 1.0f);
+            const auto quiet = i == highlight ? style::quietInk() : t.textFaint;
             const auto format = PluginCatalog::shortFormatName (row.desc);
-            g.setFont (st::fonts::caption (9.0f));
-            const float fw = st::fonts::stringWidth (g.getCurrentFont(), format.toUpperCase()) + 10.0f;
-            st::paint::caption (g, format, text.removeFromRight (fw), t.textFaint, juce::Justification::centredRight, 9.0f);
+            g.setFont (st::fonts::semibold (10.8f));
+            g.setColour (quiet);
+            const float fw = st::fonts::stringWidth (g.getCurrentFont(), format) + 10.0f;
+            g.drawText (format, text.removeFromRight (fw), juce::Justification::centredRight, false);
 
-            g.setFont (st::fonts::medium (13.0f));
+            g.setFont (st::fonts::semibold (13.5f));
             const float nw = juce::jmin (text.getWidth(), st::fonts::stringWidth (g.getCurrentFont(), row.desc.name) + 2.0f);
             g.setColour (t.text);
             g.drawText (row.desc.name, text.removeFromLeft (nw), juce::Justification::centredLeft, true);
-            g.setFont (st::fonts::regular (11.5f));
-            g.setColour (t.textDim);
-            g.drawText (row.desc.manufacturerName, text.withTrimmedLeft (8.0f), juce::Justification::centredLeft, true);
+            g.setFont (st::fonts::medium (12.4f));
+            g.setColour (quiet);
+            g.drawText (row.desc.manufacturerName, text.withTrimmedLeft (7.0f), juce::Justification::centredLeft, true);
         }
 
         if (rows.empty())
@@ -183,8 +214,8 @@ PluginBrowser* PluginBrowser::getOpen()
     return current().getComponent();
 }
 
-void PluginBrowser::show (juce::Component& anchor, juce::Rectangle<int> anchorArea, PluginCatalog& catalog, const juce::String& title,
-                          const juce::String& subtitle, std::function<void (const juce::PluginDescription&)> onChosen)
+void PluginBrowser::show (juce::Component& anchor, juce::Rectangle<int> anchorArea, PluginCatalog& catalog, int band,
+                          const juce::String& title, const juce::String& subtitle, std::function<void (const juce::PluginDescription&)> onChosen)
 {
     if (auto* old = current().getComponent())
         delete old;
@@ -195,19 +226,20 @@ void PluginBrowser::show (juce::Component& anchor, juce::Rectangle<int> anchorAr
         parent = parent->getParentComponent();
     if (parent->getParentComponent() == nullptr) parent = anchor.getTopLevelComponent();
 
-    auto* b = new PluginBrowser (catalog, title, subtitle, std::move (onChosen));
+    auto* background = anchor.findParentComponentOfClass<GlassBackground>();
+    if (background == nullptr) { jassertfalse; return; }   // it only ever opens inside the editor
+    auto* b = new PluginBrowser (catalog, *background, band, title, subtitle, std::move (onChosen));
     current() = b;
     parent->addAndMakeVisible (b);
 
+    // below the row if there is room, else above it, else as low as the window allows
+    constexpr int gap = 8, edge = 8;
     const auto area = parent->getLocalArea (&anchor, anchorArea);
-    const auto size = st::Popover::totalSize (panelWidth, panelHeight);
-    const int m = st::Popover::margin;
-    int y = area.getBottom() + 4 - m;
-    if (y + size.y - m > parent->getHeight())
-        y = area.getY() - 4 - panelHeight - m;
-    y = juce::jlimit (-m + 4, juce::jmax (-m + 4, parent->getHeight() - size.y + m - 4), y);
-    const int x = juce::jlimit (-m + 8, parent->getWidth() - size.x + m - 8, area.getCentreX() - size.x / 2);
-    b->setBounds (x, y, size.x, size.y);
+    const int lowest = parent->getHeight() - edge - panelHeight;
+    int y = area.getBottom() + gap;
+    if (y > lowest) y = area.getY() - gap - panelHeight >= edge ? area.getY() - gap - panelHeight : juce::jmax (edge, lowest);
+    const int x = juce::jlimit (edge, juce::jmax (edge, parent->getWidth() - edge - panelWidth), area.getCentreX() - panelWidth / 2);
+    b->setBounds (juce::Rectangle<int> (x, y, panelWidth, panelHeight).expanded (margin));
     b->toFront (false);
     b->search.grabKeyboardFocus();
 
@@ -216,45 +248,50 @@ void PluginBrowser::show (juce::Component& anchor, juce::Rectangle<int> anchorAr
     parent->addComponentListener (b);
 }
 
-PluginBrowser::PluginBrowser (PluginCatalog& c, const juce::String& title, const juce::String& subtitle,
+PluginBrowser::PluginBrowser (PluginCatalog& c, GlassBackground& background, int bandIndex, const juce::String& t1, const juce::String& t2,
                               std::function<void (const juce::PluginDescription&)> onChosen)
-    : st::Popover (title, subtitle), catalog (c), chosen (std::move (onChosen))
+    : catalog (c), chosen (std::move (onChosen)), band (bandIndex), colour (getBandColour (band)), title (t1), subtitle (t2), glass (background, 14.4f, 0.5f)
 {
     const auto& t = st::Theme::get();
     if (catalog.needsInitialRefresh()) catalog.refresh();
     catalog.addChangeListener (this);
+    setWantsKeyboardFocus (true);
+    addAndMakeVisible (glass);
 
-    search.setFont (st::fonts::regular (13.5f));
-    search.setTextToShowWhenEmpty ((PluginCatalog::hasAudioUnits ? "Search plug-ins, makers, AU / VST3" : "Search plug-ins, makers") + ellipsis(), t.textFaint);
-    search.setColour (juce::TextEditor::backgroundColourId, t.bg0.withAlpha (0.7f));
+    closeButton.setMinimal (true);
+    closeButton.onClick = [this] { close(); };
+    addAndMakeVisible (closeButton);
+
+    search.setLookAndFeel (&searchLook());
+    search.setFont (st::fonts::medium (13.4f));
+    search.setTextToShowWhenEmpty ("Search " + countText(), t.textFaint);
     search.setColour (juce::TextEditor::textColourId, t.text);
-    search.setColour (juce::TextEditor::outlineColourId, juce::Colours::white.withAlpha (0.08f));
-    search.setColour (juce::TextEditor::focusedOutlineColourId, t.accent.withAlpha (0.6f));
     search.setColour (juce::CaretComponent::caretColourId, t.text);
-    search.setColour (juce::TextEditor::highlightColourId, t.accent.withAlpha (0.35f));
-    search.setIndents (10, 7);
+    search.setColour (juce::TextEditor::highlightColourId, colour.withAlpha (0.35f));
+    search.setColour (juce::TextEditor::highlightedTextColourId, t.text);
+    search.setIndents (SearchLook::textIndent, 7);
     search.setEscapeAndReturnKeysConsumed (true);
     search.addListener (this);
     search.addKeyListener (this);
     addAndMakeVisible (search);
 
     list = std::make_unique<List>();
+    list->colour = colour;
     list->onChoose = [this] (const juce::PluginDescription& d) { choose (d); };
     viewport.setViewedComponent (list.get(), false);
     viewport.setScrollBarsShown (true, false);
-    viewport.setScrollBarThickness (8);
+    viewport.setScrollBarThickness (7);
     addAndMakeVisible (viewport);
 
     rescan.onClick = [this] { catalog.rescanAll(); repaint (footer); };
-    rescan.setFontHeight (12.0f);
+    rescan.setFontHeight (12.8f);
     addAndMakeVisible (rescan);
-
-    onClose = [this] { close(); };
     refresh();
 }
 
 PluginBrowser::~PluginBrowser()
 {
+    search.setLookAndFeel (nullptr);
     catalog.removeChangeListener (this);
     if (watched != nullptr)
     {
@@ -305,6 +342,13 @@ void PluginBrowser::moveHighlight (int delta)
     else if (bottom > viewTop + viewH)      viewport.setViewPosition (0, bottom - viewH);
 }
 
+bool PluginBrowser::keyPressed (const juce::KeyPress& k)
+{
+    if (k != juce::KeyPress::escapeKey) return false;
+    close();
+    return true;
+}
+
 bool PluginBrowser::keyPressed (const juce::KeyPress& k, juce::Component*)
 {
     if (k == juce::KeyPress::downKey) { moveHighlight (1); return true; }
@@ -314,7 +358,7 @@ bool PluginBrowser::keyPressed (const juce::KeyPress& k, juce::Component*)
     return false;
 }
 
-void PluginBrowser::textEditorReturnKeyPressed (juce::TextEditor&)
+void PluginBrowser::insertHighlighted()
 {
     if (juce::isPositiveAndBelow (list->highlight, (int) list->rows.size()) && ! list->rows[(size_t) list->highlight].isHeader)
         choose (list->rows[(size_t) list->highlight].desc);
@@ -342,35 +386,68 @@ void PluginBrowser::mouseDown (const juce::MouseEvent& e)
         close();
 }
 
-void PluginBrowser::layoutContent (juce::Rectangle<int> r)
+void PluginBrowser::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    search.setBounds (r.removeFromTop (30));
+    search.setTextToShowWhenEmpty ("Search " + countText(), st::Theme::get().textFaint);
+    search.repaint();
+    refresh();
+    repaint (footer);
+}
+
+juce::String PluginBrowser::countText() const
+{
+    return juce::String ((int) catalog.getEffects().size()) + " plug-ins";
+}
+
+void PluginBrowser::resized()
+{
+    glass.setGlassBounds (getPanelBounds());
+    auto r = getPanelBounds();
+    header = r.removeFromTop (45).withTrimmedLeft (19).withTrimmedRight (44).withTrimmedTop (8);
+    closeButton.setBounds (juce::Rectangle<int> (24, 24).withCentre ({ r.getRight() - 24, header.getCentreY() }));
+    search.setBounds (r.removeFromTop (30).reduced (16, 0));
     r.removeFromTop (8);
-    footer = r.removeFromBottom (24);
-    rescan.setBounds (footer.removeFromRight (70));
-    viewport.setBounds (r);
+    footer = r.removeFromBottom (35).withTrimmedLeft (19).withTrimmedRight (11);
+    rescan.setBounds (footer.removeFromRight (62));
+    r.removeFromBottom (4);
+    viewport.setBounds (r.withTrimmedLeft (11).withTrimmedRight (5));
     list->setSize (viewport.getMaximumVisibleWidth(), juce::jmax (1, list->totalHeight()));
 }
 
-void PluginBrowser::paintContent (juce::Graphics& g)
+void PluginBrowser::paintOverChildren (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
-    st::paint::fadedLine (g, { (float) viewport.getX(), (float) viewport.getBottom() + 2.5f },
-                          { (float) viewport.getRight(), (float) viewport.getBottom() + 2.5f }, juce::Colours::white.withAlpha (0.08f), 1.0f, 0.2f);
+
+    // the band it adds to, then where that band lies
+    auto h = header.toFloat();
+    g.setColour (colour);
+    g.fillEllipse (juce::Rectangle<float> (6.4f, 6.4f).withCentre ({ h.getX() + 3.2f, h.getCentreY() }));
+    h.removeFromLeft (12.0f);
+    g.setFont (st::fonts::semibold (14.5f));
+    g.setColour (t.text);
+    g.drawText (title, h, juce::Justification::centredLeft, false);
+    h.removeFromLeft (st::fonts::stringWidth (g.getCurrentFont(), title) + 8.0f);
+    g.setFont (st::fonts::medium (12.8f));
+    g.setColour (t.textFaint);
+    g.drawText (subtitle, h, juce::Justification::centredLeft, true);
+
+    const float y = (float) footer.getY() - 0.5f, x0 = (float) getPanelBounds().getX(), x1 = (float) getPanelBounds().getRight();
+    st::paint::fadedLine (g, { x0 + 16.0f, y }, { x1 - 16.0f, y }, juce::Colours::white.withAlpha (0.09f), 0.8f, 0.06f);
+
     juce::String status;
     if (catalog.isScanning())
     {
         const auto p = catalog.getScanProgress();
-        status = "Scanning VST3" + (p.isNotEmpty() ? ": " + p : juce::String()) + ellipsis();
+        status = "Scanning VST3" + (p.isNotEmpty() ? ": " + p : juce::String()) + style::ellipsis();
     }
     else
     {
-        status = juce::String ((int) catalog.getEffects().size()) + " plug-ins";
+        status = countText();
         if (! catalog.canScanVst3()) status << "  (VST3 scanning unavailable)";
     }
-    g.setFont (st::fonts::regular (11.5f));
+    g.setFont (st::fonts::medium (12.4f));
     g.setColour (t.textFaint);
-    g.drawText (status, footer.withTrimmedTop (4), juce::Justification::centredLeft, true);
+    g.drawText (status, footer, juce::Justification::centredLeft, true);
 }
 
 } // namespace stsplit

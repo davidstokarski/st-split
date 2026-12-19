@@ -10,27 +10,31 @@ namespace
         st::SpectrumAnalyzer::Options o;
         o.fftOrder = 12;
         o.hopSize = 128;
-        o.numDisplayPoints = 340;
-        o.minHz = 15.0f;
-        o.maxHz = 24000.0f;
+        o.numDisplayPoints = ChangesAnalyzer::numPoints;   // SpectrumRaster draws all of them on the same points
+        o.minHz = ChangesAnalyzer::minHz;
+        o.maxHz = ChangesAnalyzer::maxHz;
         o.attack = 0.55f;
         o.releaseDbPerSec = 34.0f;
         o.smoothingPasses = 3;
         return o;
     }
 
-    constexpr float specMinDb = -84.0f, specMaxDb = 0.0f;
+    constexpr float specMinDb = -84.0f;
     constexpr float responseRangeDb = 30.0f;
     constexpr double momentaryHoldSeconds = 0.35;   // hold S / M longer than this = only while held
     const juce::StringArray slopeNames { "12 dB/oct", "24 dB/oct", "48 dB/oct" };
 }
 
 SplitDisplay::SplitDisplay (StSplitProcessor& p)
-    : proc (p), preSpectrum (p.preAnalyzer, analyzerOptions()), postSpectrum (p.postAnalyzer, analyzerOptions())
+    : proc (p), preSpectrum (p.preAnalyzer, analyzerOptions()), postSpectrum (p.postAnalyzer, analyzerOptions()),
+      changes (p.chainInAnalyzer, p.chainOutAnalyzer)
 {
     setOpaque (false);
     for (int i = 0; i < kMaxCrossovers; ++i)
         xoverPos[(size_t) i].snap (proc.getCrossover (i));
+    for (int b = 0; b < kMaxBands; ++b) heardAmt[(size_t) b].snap (isHeard (b) ? 1.0f : 0.0f);
+    addChildComponent (scene);
+    setAnalyzerMode (defaultAnalyzerMode);
     proc.getChains().addListener (this);
     clock = std::make_unique<st::FrameClock> (*this, [this] (double dt) { frame (dt); });
 }
@@ -38,14 +42,21 @@ SplitDisplay::SplitDisplay (StSplitProcessor& p)
 SplitDisplay::~SplitDisplay()
 {
     proc.getChains().removeListener (this);
+    proc.chainInAnalyzer.setActive (false);
+    proc.chainOutAnalyzer.setActive (false);
 }
 
 void SplitDisplay::setAnalyzerMode (AnalyzerMode m)
 {
     analyzerMode = m;
+    const bool plain = m == AnalyzerMode::post || m == AnalyzerMode::preAndPost;
     proc.preAnalyzer.setActive (m == AnalyzerMode::preAndPost);
-    proc.postAnalyzer.setActive (m != AnalyzerMode::off);
-    if (m == AnalyzerMode::off) { preSpectrum.clear(); postSpectrum.clear(); }
+    proc.postAnalyzer.setActive (plain);
+    proc.chainInAnalyzer.setActive (m == AnalyzerMode::changes);
+    proc.chainOutAnalyzer.setActive (m == AnalyzerMode::changes);
+    if (! plain) { preSpectrum.clear(); postSpectrum.clear(); }
+    if (m != AnalyzerMode::changes) changes.clear();
+    raster.markDirty();
     repaint();
 }
 
@@ -103,49 +114,80 @@ int SplitDisplay::bandAtX (float x) const
 
 juce::Rectangle<float> SplitDisplay::handleBounds (int b) const
 {
+    // centred in its column, but always whole inside the window (a split at the very edge)
     const auto xr = getBandXRange (b);
-    const float cx = juce::jlimit (xr.getStart() + 46.0f, juce::jmax (xr.getStart() + 46.0f, xr.getEnd() - 46.0f), xr.getStart() + xr.getLength() * 0.5f);
-    return juce::Rectangle<float> (60.0f, 24.0f).withCentre ({ cx, handleY[(size_t) b].current });
+    const float cx = juce::jlimit (plot.getX() + 34.0f, plot.getRight() - 34.0f, xr.getStart() + xr.getLength() * 0.5f);
+    return juce::Rectangle<float> (48.0f, 17.6f).withCentre ({ cx, handleY[(size_t) b].current });
+}
+
+float SplitDisplay::lineY (float x) const
+{
+    // level through each pill, easing from one band's level to the next around their split
+    float y = handleY[0].current;
+    for (int i = 0; i < kMaxCrossovers; ++i)
+    {
+        const float from = handleBounds (i).getRight() + 2.0f, to = handleBounds (i + 1).getX() - 2.0f;
+        const float w = juce::jlimit (1.0f, 64.0f, 0.5f * (to - from));
+        const float centre = juce::jlimit (from + w, juce::jmax (from + w, to - w), xForHz (xoverPos[(size_t) i].current));
+        y += (handleY[(size_t) i + 1].current - y) * style::ease ((x - centre + w) / (2.0f * w));
+    }
+    return y;
 }
 
 juce::Rectangle<float> SplitDisplay::freqPill (int i) const
 {
-    return juce::Rectangle<float> (64.0f, 19.0f).withCentre ({ xForHz (xoverPos[(size_t) i].current), headerY + 9.5f });
+    const float x = juce::jlimit (plot.getX() + 42.0f, plot.getRight() - 42.0f, xForHz (xoverPos[(size_t) i].current));
+    return juce::Rectangle<float> (69.0f, 20.8f).withCentre ({ x, headerY + 9.5f });
 }
 
 juce::Rectangle<float> SplitDisplay::slopeButton (int i) const
 {
-    return juce::Rectangle<float> (50.0f, 17.0f).withCentre ({ xForHz (xoverPos[(size_t) i].current), headerY + 32.0f });
+    return juce::Rectangle<float> (54.4f, 16.8f).withCentre ({ freqPill (i).getCentreX(), headerY + 33.9f });
 }
 
-juce::Rectangle<float> SplitDisplay::headerLabel (int b) const
+SplitDisplay::Header SplitDisplay::headerFor (int b) const
 {
-    // Left-aligned in the column, clear of the frequency pills on its splits.
-    const auto xr = getBandXRange (b);
-    const float x0 = xr.getStart() + (b > 0 ? 40.0f : 16.0f);
-    const float x1 = xr.getEnd() - (b < kMaxBands - 1 ? 40.0f : 16.0f);
-    return { x0, headerY, juce::jmax (0.0f, x1 - x0), 19.0f };
+    Header h;
+    const float x0 = b > 0 ? freqPill (b - 1).getRight() + 6.5f : plot.getX() + 16.0f;
+    const float x1 = b < kMaxBands - 1 ? freqPill (b).getX() - 8.0f : plot.getRight() - 16.0f;
+    const float room = x1 - x0, nameW = 12.0f + st::fonts::stringWidth (st::fonts::semibold (13.6f), getBandName (b)) + 2.0f;
+    h.visible = room >= nameW;
+    if (! h.visible) return h;
+    h.name = { x0, headerY, nameW, 19.0f };
+
+    constexpr float tabs = 10.0f + 22.4f + 4.8f + 22.4f;
+    const auto lo = b > 0 ? st::params::formatHz (proc.getCrossover (b - 1)) : juce::String();
+    const auto hi = b < kMaxBands - 1 ? st::params::formatHz (proc.getCrossover (b)) : juce::String();
+    h.rangeText = lo.isEmpty() ? "below " + hi : hi.isEmpty() ? "above " + lo : lo + " - " + hi;
+    const float rangeW = st::fonts::stringWidth (st::fonts::medium (13.1f), h.rangeText) + 2.0f;
+    float x = h.name.getRight();
+    if (room >= nameW + 5.5f + rangeW + tabs)
+    {
+        h.range = { x + 5.5f, headerY, rangeW, 19.0f };
+        x = h.range.getRight();
+    }
+    h.buttons = x + tabs <= x1 + 0.5f;
+    h.solo = { x + 10.0f, headerY, 22.4f, 19.2f };
+    h.mute = h.solo.translated (27.2f, 0.0f);
+    return h;
 }
 
-juce::Rectangle<float> SplitDisplay::muteButton (int b) const
+bool SplitDisplay::isHeard (int b) const
 {
-    const auto label = headerLabel (b);
-    return juce::Rectangle<float> (19.0f, 16.0f).withPosition (label.getRight() - 19.0f, label.getY() + 1.5f);
+    bool anySolo = false;
+    for (int i = 0; i < kMaxBands; ++i) anySolo |= flag (i, "solo");
+    return ! flag (b, "mute") && (! anySolo || flag (b, "solo"));
 }
 
-juce::Rectangle<float> SplitDisplay::soloButton (int b) const
+juce::Colour SplitDisplay::handleColour (int b) const
 {
-    return muteButton (b).translated (-23.0f, 0.0f);
-}
-
-bool SplitDisplay::showsBandButtons (int b) const
-{
-    return headerLabel (b).getWidth() >= 150.0f;
+    const auto off = st::Theme::get().textFaint.withMultipliedAlpha (0.75f);
+    return flag (b, "bypass") ? off : off.interpolatedWith (getBandColour (b), heardAmt[(size_t) b].current);
 }
 
 SplitDisplay::Hit SplitDisplay::hitTestAt (juce::Point<float> p) const
 {
-    if (! plot.contains (p) || p.y < 44.0f) return {};
+    if (! plot.contains (p) || p.y < (float) st::EditorBase::headerHeight) return {};
 
     for (int i = 0; i < kMaxCrossovers; ++i)
     {
@@ -156,13 +198,11 @@ SplitDisplay::Hit SplitDisplay::hitTestAt (juce::Point<float> p) const
     for (int b = 0; b < kMaxBands; ++b)
     {
         if (handleBounds (b).expanded (4.0f).contains (p)) return { Target::handle, b };
-        if (showsBandButtons (b))
+        const auto h = headerFor (b);
+        if (h.buttons && (b == selected || hoverAmt[(size_t) b].current > 0.05f || flag (b, "solo") || flag (b, "mute")))
         {
-            const bool visible = hoverAmt[(size_t) b].current > 0.05f
-                              || proc.apvts.getRawParameterValue (ids::band (b, "solo"))->load() > 0.5f
-                              || proc.apvts.getRawParameterValue (ids::band (b, "mute"))->load() > 0.5f;
-            if (visible && soloButton (b).expanded (2.0f).contains (p)) return { Target::solo, b };
-            if (visible && muteButton (b).expanded (2.0f).contains (p)) return { Target::mute, b };
+            if (h.solo.expanded (2.0f).contains (p)) return { Target::solo, b };
+            if (h.mute.expanded (2.0f).contains (p)) return { Target::mute, b };
         }
     }
 
@@ -177,6 +217,8 @@ SplitDisplay::Hit SplitDisplay::hitTestAt (juce::Point<float> p) const
 void SplitDisplay::resized()
 {
     plot = getLocalBounds().toFloat();
+    scene.setBounds (getLocalBounds());
+    raster.setGeometry (plot.withTrimmedTop (48.0f).withBottom (floorY()), minHz, maxHz, specMinDb);
     for (int b = 0; b < kMaxBands; ++b)
         handleY[(size_t) b].snap (yForLevel (level (b)));
     cachedSlope = -1.0f;
@@ -208,10 +250,12 @@ void SplitDisplay::frame (double dt)
 {
     bool changed = false;
 
-    if (analyzerMode != AnalyzerMode::off)
+    bool newSpectrum = false;
+    if (analyzerMode == AnalyzerMode::changes) newSpectrum = changes.update (dt);
+    else if (analyzerMode != AnalyzerMode::off)
     {
-        changed |= postSpectrum.update (dt);
-        if (analyzerMode == AnalyzerMode::preAndPost) changed |= preSpectrum.update (dt);
+        newSpectrum = postSpectrum.update (dt);
+        if (analyzerMode == AnalyzerMode::preAndPost) newSpectrum |= preSpectrum.update (dt);
     }
 
     for (int b = 0; b < kMaxBands; ++b)
@@ -223,6 +267,8 @@ void SplitDisplay::frame (double dt)
         changed |= hoverAmt[i].tick (dt, 16.0f);
         selectAmt[i].setTarget (b == selected ? 1.0f : 0.0f);
         changed |= selectAmt[i].tick (dt, 10.0f);
+        heardAmt[i].setTarget (isHeard (b) ? 1.0f : 0.0f);
+        newSpectrum |= heardAmt[i].tick (dt, 12.0f);
     }
 
     for (int i = 0; i < kMaxCrossovers; ++i)
@@ -232,7 +278,7 @@ void SplitDisplay::frame (double dt)
         xoverHover[(size_t) i].setTarget (on ? 1.0f : 0.0f);
         changed |= xoverHover[(size_t) i].tick (dt, 18.0f);
         xoverPos[(size_t) i].setTarget (proc.getCrossover (i));
-        changed |= xoverPos[(size_t) i].tick (dt, drag.target == Target::crossover || dragAxis == Axis::horizontal ? 80.0f : 20.0f);
+        newSpectrum |= xoverPos[(size_t) i].tick (dt, drag.target == Target::crossover || dragAxis == Axis::horizontal ? 80.0f : 20.0f);
     }
 
     const float slope = proc.apvts.getRawParameterValue (ids::slope)->load();
@@ -247,68 +293,54 @@ void SplitDisplay::frame (double dt)
         changed = true;
     }
 
-    sinceRepaint += dt;
-    if (drag.target != Target::none) changed = true;
-    if (onFrame) onFrame (dt);
+    // what is shown as text or a switch and has no animation of its own
+    juce::Array<float> state;
+    for (int b = 0; b < kMaxBands; ++b)
+        for (auto* s : { "level", "solo", "mute", "bypass" })
+            state.add (proc.apvts.getRawParameterValue (ids::band (b, s))->load());
+    for (int i = 0; i < kMaxCrossovers; ++i) state.add (proc.getCrossover (i));
+    for (auto v : { (float) hover.target, (float) hover.index, (float) drag.target, (float) dragAxis }) state.add (v);
+    if (state != shownState) { shownState.swapWith (state); changed = true; }
 
-    if (changed || sinceRepaint > 0.25)
-    {
-        sinceRepaint = 0.0;
-        repaint();
-    }
+    if (newSpectrum) raster.markDirty();
+    if (onFrame) onFrame (dt);
+    if (changed || newSpectrum) repaint();
 }
 
 //==============================================================================
 void SplitDisplay::paint (juce::Graphics& g)
 {
-    drawColumns (g);
-    drawResponses (g);
-    drawSpectrum (g);
+    paintScene (g);
     drawScale (g);
-    drawCrossovers (g);
+    drawLevelLine (g);
     drawHandles (g);
     drawHeaders (g);
+    drawSplitTabs (g);
 }
 
-void SplitDisplay::drawColumns (juce::Graphics& g)
+void SplitDisplay::paintScene (juce::Graphics& g)
 {
-    // The selected band is lit from the top in its colour, with soft inner edges that fade out downwards.
+    drawSpectrum (g);
+    drawResponses (g);
+    drawSplitLines (g);
+}
+
+void SplitDisplay::drawSpectrum (juce::Graphics& g)
+{
+    if (analyzerMode == AnalyzerMode::off) return;
+    const auto& t = st::Theme::get();
+    SpectrumRaster::Look look;
+    look.line = t.spectrum;
+    look.body = t.spectrum.interpolatedWith (t.bg1, 0.4f);
     for (int b = 0; b < kMaxBands; ++b)
     {
-        const float sel = selectAmt[(size_t) b].current, hov = hoverAmt[(size_t) b].current;
-        if (sel + hov < 0.01f) continue;
-
-        const auto colour = getBandColour (b);
-        const auto xr = getBandXRange (b);
-        auto col = juce::Rectangle<float> (xr.getStart(), plot.getY(), xr.getLength(), floorY() - plot.getY());
-
-        juce::ColourGradient grad (colour.withAlpha (0.13f * sel + 0.035f * hov), 0.0f, plot.getY(),
-                                   colour.withAlpha (0.0f), 0.0f, col.getBottom(), false);
-        grad.addColour (0.45, colour.withAlpha (0.045f * sel + 0.012f * hov));
-        g.setGradientFill (grad);
-        g.fillRect (col);
-
-        for (int side = 0; side < 2; ++side)
-        {
-            if ((side == 0 && b == 0) || (side == 1 && b == kMaxBands - 1)) continue;
-            const float x = side == 0 ? col.getX() : col.getRight() - 14.0f;
-            const float height = col.getHeight() * 0.75f;
-            constexpr int slices = 16;
-            for (int k = 0; k < slices; ++k)
-            {
-                const float a = 0.10f * sel * (1.0f - (float) k / (float) slices);
-                juce::ColourGradient edge (colour.withAlpha (side == 0 ? a : 0.0f), x, 0.0f,
-                                           colour.withAlpha (side == 0 ? 0.0f : a), x + 14.0f, 0.0f, false);
-                g.setGradientFill (edge);
-                g.fillRect (x, plot.getY() + height * (float) k / (float) slices, 14.0f, height / (float) slices + 0.5f);
-            }
-        }
-
-        juce::ColourGradient topLine (colour.withAlpha (0.0f), col.getX(), 0.0f, colour.withAlpha (0.0f), col.getRight(), 0.0f, false);
-        topLine.addColour (0.5, colour.withAlpha (0.30f * sel));
-        g.setGradientFill (topLine);
-        g.fillRect (col.getX(), plot.getY(), col.getWidth(), 1.0f);
+        look.bands[(size_t) b] = getBandColour (b);
+        look.strength[(size_t) b] = 0.3f + 0.7f * heardAmt[(size_t) b].current;
     }
+    for (int i = 0; i < kMaxCrossovers; ++i) look.splits[(size_t) i] = xForHz (xoverPos[(size_t) i].current);
+
+    if (analyzerMode == AnalyzerMode::changes) raster.draw (g, look, changes.getInputDb(), &changes.getOutputDb(), nullptr);
+    else raster.draw (g, look, postSpectrum.getLevelsDb(), nullptr, analyzerMode == AnalyzerMode::preAndPost ? &preSpectrum.getLevelsDb() : nullptr);
 }
 
 void SplitDisplay::drawResponses (juce::Graphics& g)
@@ -317,162 +349,68 @@ void SplitDisplay::drawResponses (juce::Graphics& g)
     for (int b = 0; b < kMaxBands; ++b)
     {
         const auto colour = getBandColour (b);
-        const float emphasis = 0.6f + 0.4f * juce::jmax (selectAmt[(size_t) b].current, hoverAmt[(size_t) b].current);
-        const bool off = proc.apvts.getRawParameterValue (ids::band (b, "mute"))->load() > 0.5f;
-
-        auto fill = responseCache[b];
-        fill.lineTo (plot.getRight(), floor);
-        fill.lineTo (plot.getX(), floor);
-        fill.closeSubPath();
-        g.setGradientFill (juce::ColourGradient (colour.withAlpha ((off ? 0.03f : 0.08f) * emphasis), 0.0f, floor - 150.0f,
-                                                 colour.withAlpha (0.0f), 0.0f, floor, false));
-        g.fillPath (fill);
-
-        const float a = (off ? 0.16f : 0.45f) * emphasis;
-        juce::ColourGradient stroke (colour.withAlpha (a), 0.0f, floor - 150.0f, colour.withAlpha (0.0f), 0.0f, floor - 4.0f, false);
-        stroke.addColour (0.6, colour.withAlpha (a * 0.6f));
-        g.setGradientFill (stroke);
-        g.strokePath (responseCache[b], juce::PathStrokeType (1.4f, juce::PathStrokeType::curved));
+        const float a = (0.15f + 0.19f * heardAmt[(size_t) b].current) * (1.0f + 0.35f * hoverAmt[(size_t) b].current);
+        juce::ColourGradient ink (colour.withAlpha (a), 0.0f, floor - 150.0f, colour.withAlpha (0.0f), 0.0f, floor - 2.0f, false);
+        ink.addColour (0.3, colour.withAlpha (a * 0.85f));
+        g.setGradientFill (ink);
+        g.strokePath (responseCache[b], juce::PathStrokeType (1.0f, juce::PathStrokeType::curved));
     }
 }
 
-void SplitDisplay::drawSpectrum (juce::Graphics& g)
+void SplitDisplay::drawSplitLines (juce::Graphics& g)
 {
-    if (analyzerMode == AnalyzerMode::off) return;
-    const auto& t = st::Theme::get();
-    auto area = plot.withTrimmedTop (48.0f).withBottom (floorY());
-
-    if (analyzerMode == AnalyzerMode::preAndPost)
+    for (int i = 0; i < kMaxCrossovers; ++i)
     {
-        auto pre = preSpectrum.createPath (area, specMinDb, specMaxDb, minHz, maxHz, false);
-        g.setGradientFill (juce::ColourGradient (t.textDim.withAlpha (0.25f), 0.0f, area.getY(),
-                                                 t.textDim.withAlpha (0.0f), 0.0f, area.getBottom() - 10.0f, false));
-        g.strokePath (pre, juce::PathStrokeType (1.0f));
+        const float a = 1.0f + 0.8f * xoverHover[(size_t) i].current;
+        const float x = juce::jlimit (plot.getX() + 0.5f, plot.getRight() - 0.5f, xForHz (xoverPos[(size_t) i].current));
+        const float top = (float) st::EditorBase::headerHeight, bottom = floorY();
+        const auto white = juce::Colours::white;
+        juce::ColourGradient fade (white.withAlpha (0.1f), 0.0f, top, white.withAlpha (0.0f), 0.0f, bottom, false);
+        fade.addColour (0.12, white.withAlpha (0.4f * a));
+        fade.addColour (0.75, white.withAlpha (0.24f * a));
+        g.setGradientFill (fade);
+        g.fillRect (juce::Rectangle<float> (x - 0.5f, top, 1.0f, bottom - top));
     }
-
-    auto fill = postSpectrum.createPath (area, specMinDb, specMaxDb, minHz, maxHz, true);
-    g.setGradientFill (juce::ColourGradient (t.spectrum.withAlpha (0.06f), 0.0f, area.getY(),
-                                             t.spectrum.withAlpha (0.0f), 0.0f, area.getBottom(), false));
-    g.fillPath (fill);
-
-    auto line = postSpectrum.createPath (area, specMinDb, specMaxDb, minHz, maxHz, false);
-    juce::ColourGradient lineGrad (t.spectrum.withAlpha (0.5f), 0.0f, area.getY(),
-                                   t.spectrum.withAlpha (0.0f), 0.0f, area.getBottom() - 4.0f, false);
-    lineGrad.addColour (0.7, t.spectrum.withAlpha (0.32f));
-    g.setGradientFill (lineGrad);
-    g.strokePath (line, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved));
 }
 
 void SplitDisplay::drawScale (juce::Graphics& g)
 {
-    // Frequency scale along the bottom of the display (Pro-MB / Pro-Q), above the footer.
-    const auto& t = st::Theme::get();
-    const float y = floorY();
-    st::paint::fadedLine (g, { plot.getX(), y + 0.5f }, { plot.getRight(), y + 0.5f }, juce::Colours::white.withAlpha (0.07f), 1.0f, 0.1f);
-    g.setFont (st::fonts::medium (10.0f));
-    g.setColour (t.textFaint);
+    // Frequency scale along the bottom of the display, above the footer.
+    g.setFont (st::fonts::medium (11.6f));
+    g.setColour (st::Theme::get().textFaint);
     for (float hz : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
         g.drawText (hz >= 1000.0f ? juce::String ((int) (hz / 1000.0f)) + "k" : juce::String ((int) hz),
-                    juce::Rectangle<float> (40.0f, scaleHeight).withCentre ({ xForHz (hz), y + scaleHeight * 0.5f }),
+                    juce::Rectangle<float> (40.0f, scaleHeight).withCentre ({ xForHz (hz), floorY() + scaleHeight * 0.5f }),
                     juce::Justification::centred, false);
 }
 
-void SplitDisplay::drawHeaders (juce::Graphics& g)
+void SplitDisplay::drawLevelLine (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
+    juce::Path line;
+    line.preallocateSpace (1100);
+    line.startNewSubPath (plot.getX() - 2.0f, lineY (plot.getX()));
+    for (float x = plot.getX() + 3.0f; x < plot.getRight() + 3.0f; x += 3.0f) line.lineTo (x, lineY (x));
+
+    // soft shadow just below
+    const auto below = juce::AffineTransform::translation (0.0f, 2.0f);
+    for (const auto& [width, alpha] : { std::pair { 8.5f, 0.10f }, std::pair { 6.0f, 0.13f }, std::pair { 3.6f, 0.18f } })
+    {
+        g.setColour (juce::Colours::black.withAlpha (alpha));
+        g.strokePath (line, juce::PathStrokeType (width, juce::PathStrokeType::curved), below);
+    }
+
+    // warm white, with a little of each band's colour around its pill
+    juce::ColourGradient ink (t.curve, plot.getX(), 0.0f, t.curve, plot.getRight(), 0.0f, false);
     for (int b = 0; b < kMaxBands; ++b)
     {
-        auto label = headerLabel (b);
-        if (label.getWidth() < 30.0f) continue;
-        const float sel = selectAmt[(size_t) b].current, hov = hoverAmt[(size_t) b].current;
-        const auto colour = getBandColour (b);
-
-        const bool solo = proc.apvts.getRawParameterValue (ids::band (b, "solo"))->load() > 0.5f;
-        const bool mute = proc.apvts.getRawParameterValue (ids::band (b, "mute"))->load() > 0.5f;
-        const float buttonsAlpha = showsBandButtons (b) ? juce::jmax (hov, solo || mute ? 1.0f : 0.0f) : 0.0f;
-        auto text = label;
-        if (showsBandButtons (b)) text.setRight (soloButton (b).getX() - 8.0f);
-
-        const auto name = getBandName (b).toUpperCase();
-        g.setFont (st::fonts::caption (11.0f));
-        const float nameW = st::fonts::stringWidth (g.getCurrentFont(), name) + 6.0f;
-        g.setColour (colour.withAlpha (0.7f + 0.3f * sel));
-        g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ text.getX() + 3.0f, text.getCentreY() }));
-        text.removeFromLeft (13.0f);
-        g.setColour (t.text.withAlpha (0.75f + 0.25f * juce::jmax (sel, hov)));
-        g.drawText (name, text.removeFromLeft (nameW), juce::Justification::centredLeft, false);
-
-        const auto lo = b > 0 ? st::params::formatHz (proc.getCrossover (b - 1)) : juce::String();
-        const auto hi = b < kMaxBands - 1 ? st::params::formatHz (proc.getCrossover (b)) : juce::String();
-        g.setFont (st::fonts::medium (11.5f));
-        g.setColour (t.textDim.withAlpha (0.7f + 0.3f * juce::jmax (sel, hov)));
-        g.drawText (lo.isEmpty() ? "below " + hi : hi.isEmpty() ? "above " + lo : lo + " - " + hi,
-                    text.withTrimmedLeft (4.0f), juce::Justification::centredLeft, true);
-
-        if (buttonsAlpha > 0.02f)
-        {
-            auto button = [&] (juce::Rectangle<float> r, const char* txt, bool on, juce::Colour onColour, bool hot)
-            {
-                const auto face = on ? onColour : t.bg4.brighter (hot ? 0.25f : 0.1f);
-                g.setColour (face.withAlpha (buttonsAlpha * 0.95f));
-                g.fillRoundedRectangle (r, 3.0f);
-                g.setColour (juce::Colours::white.withAlpha (0.12f * buttonsAlpha));
-                g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
-                g.setFont (st::fonts::bold (10.5f));
-                g.setColour ((on ? juce::Colour (0xff151515) : t.text).withAlpha (buttonsAlpha));
-                g.drawText (txt, r, juce::Justification::centred, false);
-            };
-            button (soloButton (b), "S", solo, t.warning, hover.target == Target::solo && hover.index == b);
-            button (muteButton (b), "M", mute, t.danger, hover.target == Target::mute && hover.index == b);
-        }
+        const bool off = flag (b, "bypass");
+        const float heard = off ? 0.0f : heardAmt[(size_t) b].current;
+        ink.addColour (juce::jlimit (0.001, 0.999, (double) ((handleBounds (b).getCentreX() - plot.getX()) / plot.getWidth())),
+                       t.curve.interpolatedWith (getBandColour (b), 0.3f * heard).withAlpha (0.45f + 0.55f * heard));
     }
-}
-
-void SplitDisplay::drawCrossovers (juce::Graphics& g)
-{
-    const auto& t = st::Theme::get();
-
-    for (int i = 0; i < kMaxCrossovers; ++i)
-    {
-        const float a = xoverHover[(size_t) i].current;
-        const float x = xForHz (xoverPos[(size_t) i].current);
-        const auto pill = freqPill (i), slope = slopeButton (i);
-        const float top = slope.getBottom() + 4.0f, bottom = floorY() - 2.0f;
-
-        // dashed split line, fading out towards the scale
-        juce::Path line, dashed;
-        line.startNewSubPath (x, top);
-        line.lineTo (x, bottom);
-        const float dashes[] = { 4.0f, 4.0f };
-        juce::PathStrokeType (1.0f).createDashedStroke (dashed, line, dashes, 2);
-        const float alpha = 0.34f + 0.4f * a;
-        juce::ColourGradient fade (juce::Colours::white.withAlpha (alpha), x, top, juce::Colours::white.withAlpha (0.0f), x, bottom, false);
-        fade.addColour (0.8, juce::Colours::white.withAlpha (alpha));
-        g.setGradientFill (fade);
-        g.fillPath (dashed);
-
-        // frequency pill: the split's handle (drag, double-click to type, Cmd-click to reset)
-        g.setColour (juce::Colours::black.withAlpha (0.4f));
-        g.fillRoundedRectangle (pill.translated (0.0f, 1.5f), 5.0f);
-        g.setColour (t.bg4.brighter (0.15f + 0.25f * a));
-        g.fillRoundedRectangle (pill, 5.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.12f + 0.1f * a));
-        g.drawRoundedRectangle (pill.reduced (0.5f), 5.0f, 1.0f);
-        g.setFont (st::fonts::semibold (11.5f));
-        g.setColour (t.text);
-        g.drawText (st::params::formatHz (proc.getCrossover (i)), pill, juce::Justification::centred, false);
-
-        // slope button, in the split (Saturn / Pro-MB)
-        const bool slopeHot = hover.target == Target::slope && hover.index == i;
-        const int slopeIndex = juce::jlimit (0, 2, (int) proc.apvts.getRawParameterValue (ids::slope)->load());
-        g.setColour (t.bg1.withAlpha (0.85f));
-        g.fillRoundedRectangle (slope, 4.0f);
-        g.setColour (juce::Colours::white.withAlpha (slopeHot ? 0.25f : 0.1f));
-        g.drawRoundedRectangle (slope.reduced (0.5f), 4.0f, 1.0f);
-        g.setFont (st::fonts::medium (10.5f));
-        g.setColour (slopeHot ? t.text : t.textDim);
-        g.drawText (juce::String ((slopeIndex + 1) * 12) + " dB", slope, juce::Justification::centred, false);
-    }
+    g.setGradientFill (ink);
+    g.strokePath (line, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved));
 }
 
 void SplitDisplay::drawHandles (juce::Graphics& g)
@@ -482,47 +420,104 @@ void SplitDisplay::drawHandles (juce::Graphics& g)
     for (int b = 0; b < kMaxBands; ++b)
     {
         const auto i = (size_t) b;
-        const float sel = selectAmt[i].current, hov = hoverAmt[i].current;
-        const auto xr = getBandXRange (b);
-        const float y = handleY[i].current;
-        const bool bypassed = proc.apvts.getRawParameterValue (ids::band (b, "bypass"))->load() > 0.5f;
-        const bool muted = proc.apvts.getRawParameterValue (ids::band (b, "mute"))->load() > 0.5f;
+        const float sel = selectAmt[i].current;
+        const bool dragging = drag.index == b && drag.target == Target::handle;
+        const bool over = dragging || (hover.target == Target::handle && hover.index == b);
+        const auto colour = handleColour (b);
+        const auto pill = handleBounds (b);
+        const auto centre = pill.getCentre();
+        const float r = pill.getHeight() * 0.5f;
 
+        // the pill: outlined, filled while its band is selected
+        st::paint::softShadow (g, pill.translated (0.0f, 2.0f), r, 5.0f, 0.5f);
+        g.setColour (t.bg1.interpolatedWith (t.bg2, 0.6f));
+        g.fillRoundedRectangle (pill, r);
+        g.setColour (colour.withMultipliedAlpha (0.28f * sel + (over ? 0.12f : 0.0f) + (dragging ? 0.08f : 0.0f)));
+        g.fillRoundedRectangle (pill, r);
+        g.setColour (colour.withMultipliedAlpha (juce::jmin (1.0f, 0.65f + 0.35f * sel + (over ? 0.3f : 0.0f))));
+        g.drawRoundedRectangle (pill, r, 1.1f + 0.35f * sel);
+        g.setColour (colour.interpolatedWith (t.curve, sel));
+        g.fillRoundedRectangle (juce::Rectangle<float> (17.6f, 1.6f).withCentre (centre), 0.8f);
+
+        // the level below it, on a soft dark plate: peaks pass behind it and it stays readable
+        auto text = dragging && dragAxis == Axis::horizontal ? st::params::formatHz (proc.getCrossover (juce::jmin (b, kMaxCrossovers - 1)))
+                                                             : st::params::formatDb (level (b));
+        const bool bypassed = flag (b, "bypass"), muted = flag (b, "mute");
+        if (bypassed || muted) text << "  " << (muted ? "Muted" : "Off");
+        g.setFont (st::fonts::semibold (12.3f));
+        const float w = st::fonts::stringWidth (g.getCurrentFont(), text) + 12.0f;
+        const auto plate = juce::Rectangle<float> (w, 15.0f).withCentre ({ juce::jlimit (plot.getX() + w * 0.5f + 4.0f, plot.getRight() - w * 0.5f - 4.0f, centre.x), centre.y + 20.6f });
+        for (float grow : { 3.0f, 1.5f, 0.0f })
         {
-            const float a = (bypassed || muted ? 0.10f : 0.2f) + 0.22f * sel + 0.10f * hov;
-            const bool openLeft = b == 0, openRight = b == kMaxBands - 1;
-            juce::ColourGradient line (juce::Colours::white.withAlpha (openLeft ? 0.0f : a * 0.25f), xr.getStart(), y,
-                                       juce::Colours::white.withAlpha (openRight ? 0.0f : a * 0.25f), xr.getEnd(), y, false);
-            line.addColour (0.18, juce::Colours::white.withAlpha (a));
-            line.addColour (0.82, juce::Colours::white.withAlpha (a));
-            g.setGradientFill (line);
-            g.fillRect (xr.getStart() + 1.0f, y - 0.5f, xr.getLength() - 2.0f, 1.0f);
+            g.setColour (t.bg0.withAlpha (grow > 2.0f ? 0.16f : grow > 1.0f ? 0.24f : 0.52f));
+            g.fillRoundedRectangle (plate.expanded (grow), 5.0f + grow);
+        }
+        g.setColour (style::quietInk().interpolatedWith (t.text, juce::jmax (0.85f * sel, over ? 1.0f : 0.0f)));
+        g.drawText (text, plate.expanded (6.0f, 2.0f), juce::Justification::centred, false);
+    }
+}
+
+void SplitDisplay::drawHeaders (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    for (int b = 0; b < kMaxBands; ++b)
+    {
+        const auto h = headerFor (b);
+        if (! h.visible) continue;
+        const float sel = selectAmt[(size_t) b].current, lit = juce::jmax (sel, hoverAmt[(size_t) b].current);
+
+        g.setColour (handleColour (b));
+        g.fillEllipse (juce::Rectangle<float> (6.4f, 6.4f).withCentre ({ h.name.getX() + 3.2f, h.name.getCentreY() }));
+        g.setFont (st::fonts::semibold (13.6f));
+        g.setColour (style::captionInk().interpolatedWith (t.text, lit));
+        g.drawText (getBandName (b), h.name.withTrimmedLeft (12.0f).expanded (2.0f, 0.0f).translated (2.0f, 0.0f), juce::Justification::centredLeft, false);
+        if (! h.range.isEmpty())
+        {
+            g.setFont (st::fonts::medium (13.1f));
+            g.setColour (t.textFaint.interpolatedWith (style::quietInk(), lit));
+            g.drawText (h.rangeText, h.range.withTrimmedRight (-4.0f), juce::Justification::centredLeft, false);
         }
 
-        auto hb = handleBounds (b);
-        const bool active = drag.index == b && drag.target == Target::handle;
-        st::paint::pillHandle (g, hb, hov > 0.5f || sel > 0.5f, active);   // the selected band's button is lit
-
-        if (active || (hover.target == Target::handle && hover.index == b))
+        const bool solo = flag (b, "solo"), mute = flag (b, "mute");
+        const float shown = ! h.buttons ? 0.0f : solo || mute ? 1.0f : lit;
+        if (shown < 0.02f) continue;
+        auto tab = [&] (juce::Rectangle<float> r, const char* txt, bool on, Target target)
         {
-            const auto txt = active && dragAxis == Axis::horizontal ? st::params::formatHz (proc.getCrossover (juce::jmin (b, kMaxCrossovers - 1)))
-                                                                    : proc.bandParam (b, "level").getCurrentValueAsText();
-            g.setFont (st::fonts::semibold (11.0f));
-            const float w = st::fonts::stringWidth (g.getCurrentFont(), txt) + 14.0f;
-            auto bubble = juce::Rectangle<float> (w, 18.0f).withCentre ({ hb.getCentreX(), hb.getBottom() + 14.0f });
-            g.setColour (t.bg0.withAlpha (0.85f));
-            g.fillRoundedRectangle (bubble, 4.0f);
-            g.setColour (t.text);
-            g.drawText (txt, bubble, juce::Justification::centred, false);
-        }
+            const bool hot = hover.target == target && hover.index == b;
+            style::paintTab (g, r, 5.6f, hot ? 1.0f : 0.0f, on ? getBandColour (b) : juce::Colour(), shown);
+            g.setFont (st::fonts::bold (12.0f));
+            g.setColour ((on ? getBandColour (b).interpolatedWith (juce::Colours::white, 0.35f) : hot ? t.text : style::quietInk()).withMultipliedAlpha (shown));
+            g.drawText (txt, r, juce::Justification::centred, false);
+        };
+        tab (h.solo, "S", solo, Target::solo);
+        tab (h.mute, "M", mute, Target::mute);
+    }
+}
 
-        if (bypassed || muted)
-        {
-            g.setFont (st::fonts::caption (9.0f));
-            g.setColour (t.textFaint);
-            g.drawText (bypassed ? "BYPASSED" : "MUTED", hb.withSizeKeepingCentre (90.0f, 14.0f).translated (0.0f, -22.0f),
-                        juce::Justification::centred, false);
-        }
+void SplitDisplay::drawSplitTabs (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    for (int i = 0; i < kMaxCrossovers; ++i)
+    {
+        // frequency pill: the split's handle (drag, double-click to type, Cmd-click to reset)
+        const auto pill = freqPill (i), slope = slopeButton (i);
+        st::paint::softShadow (g, pill.translated (0.0f, 1.5f), 7.2f, 4.0f, 0.5f);
+        style::paintTab (g, pill, 7.2f, 0.45f + 0.55f * xoverHover[(size_t) i].current);
+        g.setFont (st::fonts::semibold (13.4f));
+        g.setColour (t.text);
+        g.drawText (st::params::formatHz (proc.getCrossover (i)), pill, juce::Justification::centred, false);
+
+        // slope tab: opens the slopes
+        const bool hot = hover.target == Target::slope && hover.index == i;
+        const int slopeIndex = juce::jlimit (0, 2, (int) proc.apvts.getRawParameterValue (ids::slope)->load());
+        g.setColour (t.bg1.interpolatedWith (t.bg3, hot ? 1.0f : 0.3f));
+        g.fillRoundedRectangle (slope, 5.6f);
+        g.setColour (juce::Colours::white.withAlpha (hot ? 0.22f : 0.11f));
+        g.drawRoundedRectangle (slope.reduced (0.4f), 5.2f, 0.8f);
+        g.setFont (st::fonts::semibold (11.5f));
+        g.setColour (hot ? t.text : style::quietInk());
+        g.drawText (juce::String ((slopeIndex + 1) * 12) + " dB", slope.translated (-4.0f, 0.0f), juce::Justification::centred, false);
+        style::paintMenuArrow (g, { slope.getCentreX() + 17.6f, slope.getCentreY() }, hot ? t.text : t.textDim);
     }
 }
 

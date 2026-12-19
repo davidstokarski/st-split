@@ -1,4 +1,5 @@
 #pragma once
+#include "SpectrumRaster.h"
 #include "Style.h"
 
 namespace stsplit
@@ -6,15 +7,17 @@ namespace stsplit
 
 /** Full-window split display, FabFilter-style (Saturn / Pro-MB): everything is edited on it.
 
-    - Each band column: a header with the band's name and range, and S / M buttons that appear while the band is
-      hovered (hold = solo / mute only while held, Cmd-click = exclusive). The band's insert stack (InsertStack, a
-      child of the editor) sits under the header; the editor places it using getStackArea().
+    - Each band column: a header with the band's name and range, and S / M tabs for the selected or hovered band
+      (hold = solo / mute only while held, Cmd-click = exclusive). The band's plug-in rack (InsertStack, a child of
+      the editor) sits under the header; the editor places it using getStackArea().
     - The split: drag the line (or the frequency pill on top of it) to move it, double-click to type a frequency,
-      Cmd-click to reset; the slope button under the pill opens the slopes.
-    - Level buttons: drag up / down = band level, sideways = move the band's split(s) (the drag locks to the first
-      direction), double-click = type a level, Cmd-click = reset, wheel = level. The selected band's button is lit.
+      Cmd-click to reset; the slope tab under the pill opens the slopes.
+    - One level line, easing from band to band, with a pill per band: drag up / down = band level, sideways = move
+      the band's split(s) (the drag locks to the first direction), double-click = type a level, Cmd-click = reset,
+      wheel = level. The selected band's pill is filled.
     - Click a band to select it (the band panel glides under it), double-click empty space to add a plug-in.
-    - Analyser, the bands' crossover responses, a frequency scale along the bottom. */
+    - Analyser, the bands' crossover responses, a frequency scale along the bottom. Its default mode, "Changes",
+      compares the sound going into the plug-ins with what comes out of them (ChangesAnalyzer, SpectrumRaster). */
 class SplitDisplay : public juce::Component, private ChainHost::Listener
 {
 public:
@@ -26,14 +29,23 @@ public:
     std::function<void (double dt)> onFrame;
 
     void setSelectedBand (int b) { selected = b; }
-    int getHoveredBand() const noexcept { return hover.target == Target::none ? -1 : hoverBand; }
-    enum class AnalyzerMode { off, post, preAndPost };
+    /** The numbers are stored in sessions (uiState "analyzer"): only ever add at the end. */
+    enum class AnalyzerMode { off, post, preAndPost, changes };
+    static constexpr AnalyzerMode defaultAnalyzerMode = AnalyzerMode::changes;
+    static AnalyzerMode analyzerModeFrom (int stored) noexcept { return (AnalyzerMode) juce::jlimit (0, 3, stored); }
     void setAnalyzerMode (AnalyzerMode);
 
     /** Current (animated) x-range of a band column. */
     juce::Range<float> getBandXRange (int band) const;
     /** Where the band's insert stack goes (local coordinates), for `stackHeight`. */
     juce::Rectangle<int> getStackArea (int band, int stackHeight) const;
+
+    /** The part that shows blurred through the glass: analyser, crossover curves, split lines. Never visible itself
+        (the display paints it), it only stands in for the display when a GlassPane looks behind itself. */
+    juce::Component& getScene() noexcept { return scene; }
+
+    /** One display frame: levels, glides and lights move on by `dt` seconds. The frame clock calls it. */
+    void frame (double dt);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -45,14 +57,24 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
-    static constexpr float headerY = 50.0f, stackTop = 102.0f, handleTop = 300.0f, handleBottom = 448.0f, scaleHeight = 24.0f;
+    static constexpr float headerY = 49.7f, stackTop = 99.0f, stackBottom = 282.0f, handleTop = 300.0f, handleBottom = 448.0f, scaleHeight = 24.0f;
 
 private:
     StSplitProcessor& proc;
     st::SpectrumAnalyzer preSpectrum, postSpectrum;
-    AnalyzerMode analyzerMode = AnalyzerMode::post;
+    ChangesAnalyzer changes;
+    SpectrumRaster raster;
+    AnalyzerMode analyzerMode = AnalyzerMode::off;
     int selected = 0, hoverBand = -1;
     juce::Rectangle<float> plot;
+
+    struct Scene : juce::Component
+    {
+        explicit Scene (SplitDisplay& d) : display (d) {}
+        void paint (juce::Graphics& g) override { display.paintScene (g); }
+        SplitDisplay& display;
+    };
+    Scene scene { *this };
 
     enum class Target { none, crossover, slope, handle, solo, mute, bandBody };
     struct Hit { Target target = Target::none; int index = -1; };
@@ -66,12 +88,12 @@ private:
     double pressTime = 0.0;
     bool pressToggled = false;
 
-    std::array<st::Animated, kMaxBands> handleY, hoverAmt, selectAmt;
+    std::array<st::Animated, kMaxBands> handleY, hoverAmt, selectAmt, heardAmt;
     std::array<st::Animated, kMaxCrossovers> xoverHover, xoverPos;
     juce::Path responseCache[kMaxBands];
     float cachedSlope = -1.0f;
     std::array<float, kMaxCrossovers> cachedXover {};
-    double sinceRepaint = 0.0;
+    juce::Array<float> shownState;   // the values drawn as text or switches, as last painted
     std::unique_ptr<st::FrameClock> clock;
 
     static constexpr float minHz = 20.0f, maxHz = 20000.0f;
@@ -87,13 +109,15 @@ private:
     juce::Rectangle<float> handleBounds (int band) const;
     juce::Rectangle<float> freqPill (int split) const;
     juce::Rectangle<float> slopeButton (int split) const;
-    juce::Rectangle<float> headerLabel (int band) const;
-    juce::Rectangle<float> soloButton (int band) const;
-    juce::Rectangle<float> muteButton (int band) const;
-    bool showsBandButtons (int band) const;
+    /** Where a band's header puts its parts; what doesn't fit the column is left out (range first, then S / M). */
+    struct Header { juce::Rectangle<float> name, range, solo, mute; juce::String rangeText; bool visible = false, buttons = false; };
+    Header headerFor (int band) const;
+    bool flag (int band, const char* suffix) const { return proc.apvts.getRawParameterValue (ids::band (band, suffix))->load() > 0.5f; }
+    bool isHeard (int band) const;
+    juce::Colour handleColour (int band) const;
+    float lineY (float x) const;
     Hit hitTestAt (juce::Point<float>) const;
 
-    void frame (double dt);
     void rebuildResponses();
     void chainsChanged() override { repaint(); }
     void showBandMenu (int band);
@@ -103,13 +127,15 @@ private:
     void resetParam (juce::RangedAudioParameter&);
     void toggleBandFlag (int band, const char* suffix, bool exclusive);
 
-    void drawColumns (juce::Graphics&);
-    void drawResponses (juce::Graphics&);
+    void paintScene (juce::Graphics&);
     void drawSpectrum (juce::Graphics&);
+    void drawResponses (juce::Graphics&);
+    void drawSplitLines (juce::Graphics&);
     void drawScale (juce::Graphics&);
-    void drawHeaders (juce::Graphics&);
-    void drawCrossovers (juce::Graphics&);
+    void drawLevelLine (juce::Graphics&);
     void drawHandles (juce::Graphics&);
+    void drawHeaders (juce::Graphics&);
+    void drawSplitTabs (juce::Graphics&);
 };
 
 } // namespace stsplit
