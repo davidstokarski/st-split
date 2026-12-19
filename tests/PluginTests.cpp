@@ -696,6 +696,7 @@ struct SnapshotApp : juce::JUCEApplicationBase
             e.getStack (1).showAddMenu (3, nullptr);
             if (auto* b = PluginBrowser::getOpen()) b->setQuery (PluginCatalog::hasAudioUnits ? "AU" : "VST3");
         } });
+        snap->jobs.push_back ({ [&p] { p.param (ids::slope).setValueNotifyingHost (1.0f); }, "06_slope_48" });
         snap->startTimerHz (60);
     }
 };

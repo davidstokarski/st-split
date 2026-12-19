@@ -57,6 +57,9 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
+    /** What the tab under a split's frequency says, e.g. "48 dB" (the menu's own wording, without "/oct"). */
+    static juce::String slopeLabel (int slopeIndex);
+
     static constexpr float headerY = 49.7f, stackTop = 99.0f, stackBottom = 282.0f, handleTop = 300.0f, handleBottom = 448.0f, scaleHeight = 24.0f;
 
 private:

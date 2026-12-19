@@ -131,5 +131,12 @@ int uiTests (const juce::PluginDescription& effect)
            "a row dropped at the top of the other band goes first there");
     check (e.getSelectedBand() == 1, "... and that band is selected");
     check (rowIsDrawn (e, e.getStack (0)) && rowIsDrawn (e, e.getStack (1)), "both racks still offer Add plug-in");
+
+    // the tab under a split names the slope that is set
+    auto& slope = p.param (ids::slope);
+    const auto slopes = slope.getAllValueStrings();
+    check (slopes.size() == 3, "three slopes, found " + juce::String (slopes.size()));
+    for (int i = 0; i < slopes.size(); ++i)
+        check (SplitDisplay::slopeLabel (i) + "/oct" == slopes[i], "the tab says " + SplitDisplay::slopeLabel (i) + " at " + slopes[i]);
     return failures;
 }

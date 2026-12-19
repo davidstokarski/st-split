@@ -141,6 +141,11 @@ juce::Rectangle<float> SplitDisplay::freqPill (int i) const
     return juce::Rectangle<float> (69.0f, 20.8f).withCentre ({ x, headerY + 9.5f });
 }
 
+juce::String SplitDisplay::slopeLabel (int i)
+{
+    return slopeNames[juce::jlimit (0, slopeNames.size() - 1, i)].upToFirstOccurrenceOf ("/", false, false);
+}
+
 juce::Rectangle<float> SplitDisplay::slopeButton (int i) const
 {
     return juce::Rectangle<float> (54.4f, 16.8f).withCentre ({ freqPill (i).getCentreX(), headerY + 33.9f });
@@ -533,14 +538,14 @@ void SplitDisplay::drawSplitTabs (juce::Graphics& g)
 
         // slope tab: opens the slopes
         const bool hot = hover.target == Target::slope && hover.index == i;
-        const int slopeIndex = juce::jlimit (0, 2, (int) proc.apvts.getRawParameterValue (ids::slope)->load());
+        const int slopeIndex = juce::roundToInt (proc.apvts.getRawParameterValue (ids::slope)->load());
         g.setColour (t.bg1.interpolatedWith (t.bg3, hot ? 1.0f : 0.3f));
         g.fillRoundedRectangle (slope, 5.6f);
         g.setColour (juce::Colours::white.withAlpha (hot ? 0.22f : 0.11f));
         g.drawRoundedRectangle (slope.reduced (0.4f), 5.2f, 0.8f);
         g.setFont (st::fonts::semibold (11.5f));
         g.setColour (hot ? t.text : style::quietInk());
-        g.drawText (juce::String ((slopeIndex + 1) * 12) + " dB", slope.translated (-4.0f, 0.0f), juce::Justification::centred, false);
+        g.drawText (slopeLabel (slopeIndex), slope.translated (-4.0f, 0.0f), juce::Justification::centred, false);
         st::paint::menuArrow (g, { slope.getCentreX() + 17.6f, slope.getCentreY() }, hot ? t.text : t.textDim, 7.0f);
     }
 }
