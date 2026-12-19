@@ -4,6 +4,7 @@
 #include "PluginEditor.h"
 #include "ui/PluginBrowser.h"
 #include <st_shell/testing/st_test_app.h>
+#include <st_shell/testing/st_gestures.h>
 
 using namespace stsplit;
 
@@ -483,6 +484,14 @@ static int runTests()
     }
     setParam (p, ids::band (0, "solo"), 0.0f);
     setParam (p, ids::band (0, "mute"), 0.0f);
+
+    // ---- double-click types, Cmd-click resets, on every control that holds a number
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> gestureEditor (p.createEditor());
+        gestureEditor->setSize (StSplitEditor::designWidth, StSplitEditor::designHeight);
+        const int tried = st::testing::checkGestures (*gestureEditor, [] (bool ok, const juce::String& what) { if (! ok) check (false, what); });
+        check (tried > 4, "gestures: " + juce::String (tried) + " knobs and values type on double-click and reset on Cmd-click");
+    }
 
     // ---- Editor: plug-in windows open and close with their slot.
     {
