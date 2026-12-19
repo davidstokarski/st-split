@@ -232,6 +232,8 @@ juce::File testVst3() { return fixtureBundle ("Test Distortion"); }
 #endif
 } // namespace
 
+int uiTests (const juce::PluginDescription& effect);   // UiTests.cpp; returns the number of failures
+
 //==============================================================================
 static int runTests()
 {
@@ -548,6 +550,7 @@ static int runTests()
     }
 
     proc.reset();
+    failures += uiTests (*delay);
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURES") << "\n";
     return failures == 0 ? 0 : 1;
 }
