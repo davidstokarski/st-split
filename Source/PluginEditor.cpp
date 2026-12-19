@@ -97,7 +97,7 @@ void StSplitEditor::selectBand (int band)
     display.setSelectedBand (selectedBand);
     if (! changed) return;
 
-    // The glass glides to the new band and the controls on it cross-fade (ST Sat / Saturn).
+    // The glass glides to the new band and the controls on it cross-fade.
     const bool animateChange = bandPanel != nullptr;
     if (animateChange)
     {

@@ -7,7 +7,7 @@
 #include "ui/Footer.h"
 #include "ui/PluginWindow.h"
 
-/** FabFilter-style layout: the whole window is the split display. Each band's plug-in rack rides in its column
+/** The whole window is the split display. Each band's plug-in rack rides in its column
     (following the split as it moves), the selected band's panel glides underneath it, its controls cross-fading when
     the selection changes, and the footer holds the global settings. Racks, panel and plug-in browser lie on smoked
     glass (GlassPane) that shows the display's scene behind it. */

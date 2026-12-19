@@ -5,7 +5,7 @@
 namespace stsplit
 {
 
-/** Full-window split display, FabFilter-style (Saturn / Pro-MB): everything is edited on it.
+/** Full-window split display: everything is edited on it.
 
     - Each band column: a header with the band's name and range, and S / M tabs for the selected or hovered band
       (hold = solo / mute only while held, Cmd-click = exclusive). The band's plug-in rack (InsertStack, a child of
