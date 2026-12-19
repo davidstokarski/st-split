@@ -70,6 +70,9 @@ public:
     /** The live instance of a slot (null while loading or if it failed). Message thread. */
     juce::AudioPluginInstance* getInstance (const juce::String& uid) const;
     juce::PluginDescription getDescription (const juce::String& uid) const;
+    /** Peak output level (linear) of a running slot since the last call; 0 if it is bypassed, loading or missing.
+        Message thread; one reader (the insert stacks' meters). */
+    float readSlotPeak (const juce::String& uid) noexcept;
 
     int getBandLatency (int band) const noexcept { return bandLatency[(size_t) band].load (std::memory_order_relaxed); }
     int getTotalLatency() const noexcept;

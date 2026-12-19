@@ -250,6 +250,11 @@ juce::AudioPluginInstance* ChainHost::getInstance (const juce::String& uid) cons
     return s != nullptr && s->status == Status::ready ? s->instance.get() : nullptr;
 }
 
+float ChainHost::readSlotPeak (const juce::String&) noexcept
+{
+    return 0.0f;
+}
+
 juce::PluginDescription ChainHost::getDescription (const juce::String& uid) const
 {
     auto* s = findSlot (uid);

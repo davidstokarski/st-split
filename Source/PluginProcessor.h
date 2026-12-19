@@ -25,6 +25,10 @@ public:
     stsplit::ChainHost& getChains() noexcept { return chains; }
     stsplit::Engine& getEngine() noexcept { return engine; }
     juce::RangedAudioParameter& bandParam (int band, const juce::String& suffix) { return param (stsplit::ids::band (band, suffix)); }
+    /** What the hosted plug-ins change, for the "Changes" analyser: the summed bands just before and just after their
+        chains. After each band's and the global Mix, before Level / mute / solo, and latency-aligned with each other. */
+    st::AnalyzerSource chainInAnalyzer, chainOutAnalyzer;
+
     float getCrossover (int i) const noexcept { return crossovers[(size_t) i].get(); }
 
     /** Moves split point `index` keeping split points ordered (message thread). */
