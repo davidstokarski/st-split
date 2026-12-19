@@ -617,7 +617,7 @@ void SplitDisplay::mouseDown (const juce::MouseEvent& e)
     {
         case Target::solo:
         case Target::mute:
-            // click toggles; held longer than a moment it only applies while held (Saturn / Pro-MB)
+            // click toggles; held longer than a moment it only applies while held
             toggleBandFlag (drag.index, drag.target == Target::solo ? "solo" : "mute", e.mods.isCommandDown());
             pressTime = juce::Time::getMillisecondCounterHiRes() * 0.001;
             pressToggled = true;

@@ -268,21 +268,21 @@ static int runTests()
             d.name = n; d.manufacturerName = m; d.pluginFormatName = f;
             return d;
         };
-        const std::vector<juce::PluginDescription> fx { mk ("Pro-C 2", "FabFilter", "VST3"), mk ("Pro-Q 3", "FabFilter", "AudioUnit"),
-                                                       mk ("Saturn 2", "FabFilter", "VST3"), mk ("Decapitator", "Soundtoys", "AudioUnit"),
-                                                       mk ("CompIQ", "Zeta", "VST3") };
+        const std::vector<juce::PluginDescription> fx { mk ("Pro Comp 2", "Kestrel", "VST3"), mk ("Pro Tone 3", "Kestrel", "AudioUnit"),
+                                                       mk ("Satin 2", "Kestrel", "VST3"), mk ("Drivebox", "Lumen", "AudioUnit"),
+                                                       mk ("Levelmate", "Zeta", "VST3") };
         auto names = [] (const std::vector<PluginBrowser::Row>& rows)
         {
             juce::StringArray a;
             for (auto& r : rows) a.add (r.isHeader ? "#" + r.header : r.desc.name);
             return a.joinIntoString ("|");
         };
-        check (names (PluginBrowser::buildRows (fx, { fx[3] }, "")) == "#Recent|Decapitator|#FabFilter|Pro-C 2|Pro-Q 3|Saturn 2|#Soundtoys|Decapitator|#Zeta|CompIQ",
+        check (names (PluginBrowser::buildRows (fx, { fx[3] }, "")) == "#Recent|Drivebox|#Kestrel|Pro Comp 2|Pro Tone 3|Satin 2|#Lumen|Drivebox|#Zeta|Levelmate",
                "empty search: Recent, then grouped by maker");
-        check (names (PluginBrowser::buildRows (fx, {}, "pro")) == "Pro-C 2|Pro-Q 3", "name search");
-        check (names (PluginBrowser::buildRows (fx, {}, "fabfilter sat")) == "Saturn 2", "every word must match (maker + name)");
-        check (names (PluginBrowser::buildRows (fx, {}, "AU")) == "Decapitator|Pro-Q 3", "format search (ties sort by name)");
-        check (names (PluginBrowser::buildRows (fx, {}, "2")) == "Pro-C 2|Saturn 2", "names whose word starts with the query rank first");
+        check (names (PluginBrowser::buildRows (fx, {}, "pro")) == "Pro Comp 2|Pro Tone 3", "name search");
+        check (names (PluginBrowser::buildRows (fx, {}, "kestrel sat")) == "Satin 2", "every word must match (maker + name)");
+        check (names (PluginBrowser::buildRows (fx, {}, "AU")) == "Drivebox|Pro Tone 3", "format search (ties sort by name)");
+        check (names (PluginBrowser::buildRows (fx, {}, "2")) == "Pro Comp 2|Satin 2", "names whose word starts with the query rank first");
         check (PluginBrowser::buildRows (fx, {}, "zzz").empty(), "no match -> no rows");
     }
 
@@ -313,14 +313,15 @@ static int runTests()
             check (scan (stSat, list) == 1 && list.getBlacklistedFiles().isEmpty(), "helper lists " + stSat.getFileName());
         }
 
-        // The bundle that crashed Logic when it was opened inside the host: now it's opened in the helper only.
-        const juce::File innerPitch ("/Library/Audio/Plug-Ins/VST3/Auburn Sounds Inner Pitch.vst3");
-        if (innerPitch.isDirectory())
+        // Any other VST3, such as one that crashes a host when it's opened: STSPLIT_SCAN_VST3=<bundle>. Only the helper opens it.
+        const auto otherPath = juce::SystemStats::getEnvironmentVariable ("STSPLIT_SCAN_VST3", {});
+        const auto otherVst3 = juce::File::isAbsolutePath (otherPath) ? juce::File (otherPath) : juce::File();
+        if (otherVst3.isDirectory())
         {
             juce::KnownPluginList list;
             list.setCustomScanner (PluginCatalog::makeOutOfProcessScanner());
-            const int n = scan (innerPitch, list);
-            check (true, "Inner Pitch scanned out of process without affecting this process ("
+            const int n = scan (otherVst3, list);
+            check (true, otherVst3.getFileName() + " scanned out of process without affecting this process ("
                          + (n > 0 ? juce::String (n) + " found" : juce::String ("skipped")) + ")");
         }
 
@@ -337,7 +338,7 @@ static int runTests()
             PluginCatalog::setScannerExecutable (crasher);
             juce::KnownPluginList list;
             list.setCustomScanner (PluginCatalog::makeOutOfProcessScanner());
-            const auto anyBundle = stSat.isDirectory() ? stSat : innerPitch;
+            const auto anyBundle = stSat.isDirectory() ? stSat : otherVst3;
             if (anyBundle.isDirectory())
                 check (scan (anyBundle, list) == 0 && list.getBlacklistedFiles().contains (anyBundle.getFullPathName()),
                        "a crash in the helper skips that bundle");
