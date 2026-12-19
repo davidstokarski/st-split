@@ -75,13 +75,4 @@ void paintTab (juce::Graphics& g, juce::Rectangle<float> r, float radius, float 
     g.drawRoundedRectangle (r.reduced (0.45f), radius - 0.45f, 0.9f);
 }
 
-void paintMenuArrow (juce::Graphics& g, juce::Point<float> c, juce::Colour col, float width)
-{
-    const float w = width * 0.5f;
-    juce::Path p;
-    p.addTriangle (c.x - w, c.y - w * 0.56f, c.x + w, c.y - w * 0.56f, c.x, c.y + w * 0.66f);
-    g.setColour (col);
-    g.fillPath (p);
-}
-
 } // namespace stsplit::style

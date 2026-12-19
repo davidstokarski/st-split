@@ -35,7 +35,7 @@ private:
     std::vector<float> window, work, power;
     std::vector<float> input, output, outLevel, difference, targetIn, targetOut;
 
-    /** Bins of a point: the power average of first..last, or a blend of two neighbours where bins are wider. */
+    /** Bins of a point: the power average of first..last, or a curve through the neighbouring bins where those are wider. */
     struct Span { int first = 0, last = 0; float blend = -1.0f, tilt = 0.0f; bool valid = false; };
     std::array<Span, (size_t) numPoints> spans;
     double mappedRate = 0.0, pending = 0.0, idle = 0.0;

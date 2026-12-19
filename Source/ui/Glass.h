@@ -20,12 +20,13 @@ struct GlassBackground
 
     Place the glass itself with setGlassBounds(); the component is `margin` larger on every side for the shadow.
     Mouse-transparent. */
-class GlassPane : public juce::Component
+class GlassPane : public juce::Component, private juce::Timer
 {
 public:
     static constexpr int margin = st::FrostPane::margin;
 
-    /** `shade` darkens the glass further (0..1): for panes that carry a lot of text. */
+    /** `shade` darkens the glass further (0..1): for large panes that carry a lot of text. What moves behind those is
+        hardly seen, so their blur is refreshed at 20 Hz instead of every frame. */
     GlassPane (GlassBackground&, float radius, float shade = 0.0f);
 
     void setGlassBounds (juce::Rectangle<int> r) { setBounds (r.expanded (margin)); }
@@ -38,6 +39,7 @@ public:
 private:
     st::FrostPane frost;
     const float radius, shade;
+    void timerCallback() override { frost.repaint(); }
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GlassPane)
 };
 

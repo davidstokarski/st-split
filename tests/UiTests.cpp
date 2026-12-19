@@ -1,6 +1,7 @@
 // Editor tests that go through the real mouse path: "Add plug-in" in both racks, whichever band is selected.
 #include "PluginEditor.h"
 #include "ui/PluginBrowser.h"
+#include <st_shell/testing/st_test_app.h>
 
 using namespace stsplit;
 
@@ -106,5 +107,29 @@ int uiTests (const juce::PluginDescription& effect)
     chains.removeSlot (chains.getSlots (0).front().uid);
     e.settle();
     check (rowIsDrawn (e, e.getStack (0)), "removing a plug-in brings the row back");
+
+    // Dropping rows: into the other band, and to another place in the same one.
+    std::cout << "Drag and drop\n";
+    for (int b = 0; b < kMaxBands; ++b)
+        while (chains.getNumSlots (b) > 2 - b) chains.removeSlot (chains.getSlots (b).back().uid);   // two in Low, one in High
+    e.settle();
+    auto drop = [&] (int band, const juce::String& uid, float y)
+    {
+        auto& s = e.getStack (band);
+        const juce::DragAndDropTarget::SourceDetails d ("st-split-slot:" + uid, &s, juce::Point<float> (60.0f, y).roundToInt());
+        const bool taken = s.isInterestedInDragSource (d);
+        s.itemDragEnter (d);
+        s.itemDragMove (d);
+        s.itemDropped (d);
+        st::pumpMessages (0.05);
+        e.settle();
+        return taken;
+    };
+    const auto first = chains.getSlots (0)[0].uid, second = chains.getSlots (0)[1].uid, high = chains.getSlots (1)[0].uid;
+    check (drop (0, first, 70.0f) && chains.getSlots (0)[0].uid == second && chains.getSlots (0)[1].uid == first, "a row dropped lower down comes after the others");
+    check (drop (1, first, 2.0f) && chains.findBand (first) == 1 && chains.getSlots (1)[0].uid == first && chains.getSlots (1)[1].uid == high,
+           "a row dropped at the top of the other band goes first there");
+    check (e.getSelectedBand() == 1, "... and that band is selected");
+    check (rowIsDrawn (e, e.getStack (0)) && rowIsDrawn (e, e.getStack (1)), "both racks still offer Add plug-in");
     return failures;
 }

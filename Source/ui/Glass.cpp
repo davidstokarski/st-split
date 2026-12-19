@@ -10,6 +10,11 @@ GlassPane::GlassPane (GlassBackground& b, float r, float s)
     setInterceptsMouseClicks (false, false);
     frost.setRadius (radius);
     addAndMakeVisible (frost);
+    if (shade > 0.0f)
+    {
+        frost.setBufferedToImage (true);
+        startTimerHz (20);
+    }
 }
 
 void GlassPane::paintOverChildren (juce::Graphics& g)

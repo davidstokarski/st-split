@@ -11,9 +11,16 @@ namespace
         return p;
     }
 
-    /** The search field: a rounded well with a magnifier (the editor's own look has neither). */
+    /** The search field, a rounded well with a magnifier, and a scroll bar that is easy to see in a long list. */
     struct SearchLook : st::LookAndFeel
     {
+        int getMinimumScrollbarThumbSize (juce::ScrollBar&) override { return 36; }
+        void drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int, int width, int, bool, int start, int size, bool over, bool down) override
+        {
+            const auto thumb = juce::Rectangle<float> ((float) x, (float) start, (float) width, (float) size).reduced ((float) width * 0.5f - 1.6f, 1.0f);
+            g.setColour (juce::Colours::white.withAlpha (down ? 0.42f : over ? 0.32f : 0.2f));
+            g.fillRoundedRectangle (thumb, 1.6f);
+        }
         static constexpr int textIndent = 33;
         void fillTextEditorBackground (juce::Graphics& g, int w, int h, juce::TextEditor&) override
         {
@@ -232,14 +239,15 @@ void PluginBrowser::show (juce::Component& anchor, juce::Rectangle<int> anchorAr
     current() = b;
     parent->addAndMakeVisible (b);
 
-    // below the row if there is room, else above it, else as low as the window allows
-    constexpr int gap = 8, edge = 8;
+    // Below the row, above the footer: a little shorter under a long rack. Without room there, above the row.
+    constexpr int gap = 8, edge = 8, lowest = 46, shortest = 300;
     const auto area = parent->getLocalArea (&anchor, anchorArea);
-    const int lowest = parent->getHeight() - edge - panelHeight;
-    int y = area.getBottom() + gap;
-    if (y > lowest) y = area.getY() - gap - panelHeight >= edge ? area.getY() - gap - panelHeight : juce::jmax (edge, lowest);
+    const int below = parent->getHeight() - lowest - area.getBottom() - gap, above = area.getY() - gap - edge;
+    const bool down = below >= shortest || below >= above;
+    const int h = juce::jlimit (shortest, panelHeight, down ? below : above);
+    const int y = juce::jlimit (edge, juce::jmax (edge, parent->getHeight() - edge - h), down ? area.getBottom() + gap : area.getY() - gap - h);
     const int x = juce::jlimit (edge, juce::jmax (edge, parent->getWidth() - edge - panelWidth), area.getCentreX() - panelWidth / 2);
-    b->setBounds (juce::Rectangle<int> (x, y, panelWidth, panelHeight).expanded (margin));
+    b->setBounds (juce::Rectangle<int> (x, y, panelWidth, h).expanded (margin));
     b->toFront (false);
     b->search.grabKeyboardFocus();
 
@@ -281,6 +289,8 @@ PluginBrowser::PluginBrowser (PluginCatalog& c, GlassBackground& background, int
     viewport.setViewedComponent (list.get(), false);
     viewport.setScrollBarsShown (true, false);
     viewport.setScrollBarThickness (7);
+    viewport.setLookAndFeel (&searchLook());
+    viewport.setBufferedToImage (true);   // the analyser moves behind it all the time, the rows rarely change
     addAndMakeVisible (viewport);
 
     rescan.onClick = [this] { catalog.rescanAll(); repaint (footer); };
@@ -292,6 +302,7 @@ PluginBrowser::PluginBrowser (PluginCatalog& c, GlassBackground& background, int
 PluginBrowser::~PluginBrowser()
 {
     search.setLookAndFeel (nullptr);
+    viewport.setLookAndFeel (nullptr);
     catalog.removeChangeListener (this);
     if (watched != nullptr)
     {

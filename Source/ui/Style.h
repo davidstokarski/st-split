@@ -18,9 +18,6 @@ namespace stsplit::style
     /** A softly lifted tab (buttons and small menus on the display). `lit` tints it in that colour (= on). */
     void paintTab (juce::Graphics&, juce::Rectangle<float>, float radius, float hover = 0.0f, juce::Colour lit = {}, float alpha = 1.0f);
 
-    /** Small filled triangle pointing down: opens a menu. */
-    void paintMenuArrow (juce::Graphics&, juce::Point<float> centre, juce::Colour, float width = 7.0f);
-
     // Inks and faces derived from the theme
     juce::Colour captionInk();   // control captions, selected values
     juce::Colour quietInk();     // secondary values, icons

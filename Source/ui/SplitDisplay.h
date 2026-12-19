@@ -90,7 +90,17 @@ private:
 
     std::array<st::Animated, kMaxBands> handleY, hoverAmt, selectAmt, heardAmt;
     std::array<st::Animated, kMaxCrossovers> xoverHover, xoverPos;
-    juce::Path responseCache[kMaxBands];
+    /** The crossover curves change rarely: kept as a picture. */
+    struct Responses
+    {
+        static constexpr int numPoints = 521;
+        static constexpr float height = 150.0f;
+        std::array<std::array<float, (size_t) numPoints>, kMaxBands> db {};
+        std::array<float, kMaxBands> alpha {};
+        juce::Image image;
+        bool dirty = true;
+    };
+    Responses responses;
     float cachedSlope = -1.0f;
     std::array<float, kMaxCrossovers> cachedXover {};
     juce::Array<float> shownState;   // the values drawn as text or switches, as last painted

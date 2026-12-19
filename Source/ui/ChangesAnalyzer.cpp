@@ -74,8 +74,10 @@ void ChangesAnalyzer::measure (const st::AnalyzerSource& source, uint32_t end, s
         float db;
         if (s.blend >= 0.0f)
         {
-            const float d0 = 10.0f * std::log10 (power[(size_t) s.first]), d1 = 10.0f * std::log10 (power[(size_t) s.last]);
-            db = d0 + (d1 - d0) * s.blend;
+            // several points per bin: a smooth curve through the bins instead of straight pieces
+            auto bin = [&] (int b) { return 10.0f * std::log10 (power[(size_t) juce::jlimit (0, fftSize / 2, b)]); };
+            const float d0 = bin (s.first - 1), d1 = bin (s.first), d2 = bin (s.last), d3 = bin (s.last + 1), t = s.blend;
+            db = d1 + 0.5f * t * (d2 - d0 + t * (2.0f * d0 - 5.0f * d1 + 4.0f * d2 - d3 + t * (3.0f * (d1 - d2) + d3 - d0)));
         }
         else
         {

@@ -1,4 +1,5 @@
 #include "SplitDisplay.h"
+#include "ColumnStroke.h"
 
 namespace stsplit
 {
@@ -227,23 +228,13 @@ void SplitDisplay::resized()
 void SplitDisplay::rebuildResponses()
 {
     const auto& xo = proc.getEngine().getCrossover();
-    const float floor = floorY(), zeroY = floor - 150.0f;
-
     for (int b = 0; b < kMaxBands; ++b)
-    {
-        auto& path = responseCache[b];
-        path.clear();
-        const int points = 220;
-        for (int k = 0; k <= points; ++k)
+        for (int k = 0; k < Responses::numPoints; ++k)
         {
-            const float x = plot.getX() + plot.getWidth() * (float) k / (float) points;
-            const float mag = xo.getBandMagnitude (b, hzForX (x));
-            const float db = juce::jlimit (-responseRangeDb, 0.0f, juce::Decibels::gainToDecibels (mag, -100.0f));
-            const float y = zeroY + (floor - zeroY) * (-db / responseRangeDb);
-            if (k == 0) path.startNewSubPath (x, y);
-            else        path.lineTo (x, y);
+            const float mag = xo.getBandMagnitude (b, hzForX (plot.getX() + plot.getWidth() * (float) k / (float) (Responses::numPoints - 1)));
+            responses.db[(size_t) b][(size_t) k] = juce::jmax (-responseRangeDb - 4.0f, juce::Decibels::gainToDecibels (mag, -100.0f));
         }
-    }
+    responses.dirty = true;
 }
 
 void SplitDisplay::frame (double dt)
@@ -345,16 +336,47 @@ void SplitDisplay::drawSpectrum (juce::Graphics& g)
 
 void SplitDisplay::drawResponses (juce::Graphics& g)
 {
-    const float floor = floorY();
+    constexpr float above = 2.0f;   // room for the line's thickness over 0 dB
+    const juce::Rectangle<float> area (plot.getX(), floorY() - Responses::height - above, plot.getWidth(), Responses::height + above);
+    const float scale = juce::jlimit (1.0f, 2.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const int w = juce::roundToInt (area.getWidth() * scale), h = juce::roundToInt (area.getHeight() * scale);
+    if (w < 2 || h < 2) return;
+
     for (int b = 0; b < kMaxBands; ++b)
     {
-        const auto colour = getBandColour (b);
         const float a = (0.15f + 0.19f * heardAmt[(size_t) b].current) * (1.0f + 0.35f * hoverAmt[(size_t) b].current);
-        juce::ColourGradient ink (colour.withAlpha (a), 0.0f, floor - 150.0f, colour.withAlpha (0.0f), 0.0f, floor - 2.0f, false);
-        ink.addColour (0.3, colour.withAlpha (a * 0.85f));
-        g.setGradientFill (ink);
-        g.strokePath (responseCache[b], juce::PathStrokeType (1.0f, juce::PathStrokeType::curved));
+        if (std::abs (a - responses.alpha[(size_t) b]) > 0.002f) { responses.alpha[(size_t) b] = a; responses.dirty = true; }
     }
+    if (responses.image.getWidth() != w || responses.image.getHeight() != h)
+    {
+        responses.image = juce::Image (juce::Image::ARGB, w, h, true);
+        responses.dirty = true;
+    }
+    if (responses.dirty)
+    {
+        responses.dirty = false;
+        responses.image.clear (responses.image.getBounds());
+        juce::Image::BitmapData bd (responses.image, juce::Image::BitmapData::readWrite);
+        std::vector<float> y ((size_t) w);
+        for (int b = 0; b < kMaxBands; ++b)
+        {
+            for (int x = 0; x < w; ++x)
+            {
+                const float at = ((float) x + 0.5f) / (float) w * (float) (Responses::numPoints - 1);
+                const int k = juce::jlimit (0, Responses::numPoints - 2, (int) at);
+                const auto& db = responses.db[(size_t) b];
+                y[(size_t) x] = scale * (above - Responses::height * (db[(size_t) k] + (db[(size_t) k + 1] - db[(size_t) k]) * (at - (float) k)) / responseRangeDb);
+            }
+            const auto colour = getBandColour (b);
+            raster::strokeColumns (bd, y, scale,
+                [&, a = responses.alpha[(size_t) b]] (int, float& r, float& gr, float& bl, float& al)
+                { r = colour.getFloatRed(); gr = colour.getFloatGreen(); bl = colour.getFloatBlue(); al = a; },
+                [h] (float row)   // thins out downwards
+                { const float t = row / (float) h; return t < 0.3f ? 1.0f - 0.5f * t : juce::jmax (0.0f, 0.85f * (0.985f - t) / 0.685f); });
+        }
+    }
+    g.setOpacity (1.0f);
+    g.drawImage (responses.image, area, juce::RectanglePlacement::stretchToFit);
 }
 
 void SplitDisplay::drawSplitLines (juce::Graphics& g)
@@ -400,15 +422,17 @@ void SplitDisplay::drawLevelLine (juce::Graphics& g)
         g.strokePath (line, juce::PathStrokeType (width, juce::PathStrokeType::curved), below);
     }
 
-    // warm white, with a little of each band's colour around its pill
-    juce::ColourGradient ink (t.curve, plot.getX(), 0.0f, t.curve, plot.getRight(), 0.0f, false);
+    // warm white, with a little of each band's colour around its pill; dimmer over a band that isn't heard
+    juce::ColourGradient ink;
+    ink.point1 = { plot.getX(), 0.0f };
+    ink.point2 = { plot.getRight(), 0.0f };
+    auto heard = [&] (int b) { return flag (b, "bypass") ? 0.0f : heardAmt[(size_t) b].current; };
+    auto shade = [&] (int b) { return 0.45f + 0.55f * heard (b); };
+    ink.addColour (0.0, t.curve.withAlpha (shade (0)));
     for (int b = 0; b < kMaxBands; ++b)
-    {
-        const bool off = flag (b, "bypass");
-        const float heard = off ? 0.0f : heardAmt[(size_t) b].current;
         ink.addColour (juce::jlimit (0.001, 0.999, (double) ((handleBounds (b).getCentreX() - plot.getX()) / plot.getWidth())),
-                       t.curve.interpolatedWith (getBandColour (b), 0.3f * heard).withAlpha (0.45f + 0.55f * heard));
-    }
+                       t.curve.interpolatedWith (getBandColour (b), 0.3f * heard (b)).withAlpha (shade (b)));
+    ink.addColour (1.0, t.curve.withAlpha (shade (kMaxBands - 1)));
     g.setGradientFill (ink);
     g.strokePath (line, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved));
 }
@@ -517,7 +541,7 @@ void SplitDisplay::drawSplitTabs (juce::Graphics& g)
         g.setFont (st::fonts::semibold (11.5f));
         g.setColour (hot ? t.text : style::quietInk());
         g.drawText (juce::String ((slopeIndex + 1) * 12) + " dB", slope.translated (-4.0f, 0.0f), juce::Justification::centred, false);
-        style::paintMenuArrow (g, { slope.getCentreX() + 17.6f, slope.getCentreY() }, hot ? t.text : t.textDim);
+        st::paint::menuArrow (g, { slope.getCentreX() + 17.6f, slope.getCentreY() }, hot ? t.text : t.textDim, 7.0f);
     }
 }
 

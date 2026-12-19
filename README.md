@@ -28,12 +28,14 @@ On Windows (64-bit, VST3), extract the zip and run `Install.cmd`, or copy `ST Sp
 
 - Phase-coherent Linkwitz–Riley split (12 / 24 / 48 dB/oct): with nothing loaded the bands sum back to the input
   (flat magnitude). Drag the split on the display, wheel to nudge, double-click to reset.
-- Up to 8 plug-ins per band, in series. **Add** from the rack's "Add plug-in" row, by double-clicking a band on the
+- Up to 8 plug-ins per band, in series. **Add** from the "Add plug-in" row of either band's rack, by double-clicking a band on the
   display, or from the band's right-click menu. **Click** a plug-in to open its window, **drag** to reorder or to
   move it to the other band (it keeps running), power icon to bypass, right-click to replace / move / remove.
 - **Latency compensated**: each band's chain latency is lined up with the other band's, so plug-ins with lookahead
   or linear phase don't smear the crossover, and the total is reported to the host. Band and global Mix are
   latency-aligned too (parallel processing without combing).
+- **See what your plug-ins do**: the "Changes" analyser shows the sound going in, in colour what the plug-ins added and as a
+  dotted outline what they took away. Every plug-in has a small level meter. Post, Pre + Post and Off are in the footer.
 - Per band: Level (also the pill handle on the display), Mix, Solo, Mute, Bypass.
 - Everything is part of the state: sessions, presets and A/B hold the whole chain with each plug-in's settings,
   and adding / moving / removing / bypassing plug-ins is undoable.
