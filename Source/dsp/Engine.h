@@ -26,8 +26,12 @@ struct EngineSettings
         float levelDb = 0.0f, mix = 1.0f;
         bool bypass = false;   // skip the chain (band passes straight through)
         bool audible = true;   // mute / solo result
+
+        ST_EQUAL_IF_ALL_MEMBERS_ARE (Band)
     };
     std::array<Band, kMaxBands> bands {};
+
+    ST_EQUAL_IF_ALL_MEMBERS_ARE (EngineSettings)
 };
 
 /** Input gain → phase-coherent Linkwitz-Riley split → per band: chain (BandProcessor), latency-aligned dry/wet mix,
@@ -71,12 +75,16 @@ public:
     float getBandPeak (int band) const noexcept { return bandPeak[(size_t) band].load (std::memory_order_relaxed); }
 
 private:
+    void applySettings() noexcept;
+    void applyGain (st::dsp::LinearSmoother&, juce::AudioBuffer<float>&, int channels, int numSamples) noexcept;
+
     double sr = 48000.0;
     int maxBlock = 0, numCh = 2, maxLatency = 0, latency = 0;
     EngineSettings settings;
 
     st::dsp::Crossover crossover;
     juce::AudioBuffer<float> input;
+    juce::AudioBuffer<float> ramps;   // gains that are moving, one value per sample
     std::array<juce::AudioBuffer<float>, st::dsp::Crossover::kMaxBands> bandBuffers;   // crossover writes all of them
     std::array<juce::AudioBuffer<float>, kMaxBands> dryBuffers;
     std::array<st::dsp::DelayLine, kMaxBands> dryDelay, alignDelay;

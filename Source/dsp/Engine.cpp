@@ -12,6 +12,7 @@ void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels, int 
 
     crossover.prepare (sr, maxBlock, numCh);
     input.setSize (numCh, maxBlock, false, true, true);
+    ramps.setSize (3, maxBlock, false, true, true);
     for (auto& b : bandBuffers) b.setSize (numCh, maxBlock, false, true, true);
     for (auto& b : dryBuffers) b.setSize (numCh, maxBlock, false, true, true);
     for (int b = 0; b < kMaxBands; ++b)
@@ -31,7 +32,7 @@ void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels, int 
         audible[(size_t) b].prepare (sr, 8.0);
     }
 
-    setSettings (settings);
+    applySettings();
     reset();
 }
 
@@ -57,7 +58,14 @@ void Engine::reset() noexcept
 
 void Engine::setSettings (const EngineSettings& s) noexcept
 {
+    if (s == settings) return;   // called for every block: nothing below needs doing while nothing moves
     settings = s;
+    applySettings();
+}
+
+void Engine::applySettings() noexcept
+{
+    const auto& s = settings;
     crossover.setNumBands (kMaxBands);
     crossover.setSlope (s.slope);
     for (int i = 0; i < kMaxCrossovers; ++i)
@@ -125,6 +133,20 @@ void Engine::addToTaps (int band, const juce::AudioBuffer<float>& dry, const juc
 }
 
 //==============================================================================
+void Engine::applyGain (st::dsp::LinearSmoother& gain, juce::AudioBuffer<float>& buffer, int channels, int n) noexcept
+{
+    const bool moves = gain.isSmoothing();
+    const float now = gain.getCurrent();
+    const float* ramp = ramps.getReadPointer (0);
+    if (moves) gain.fillRamp (ramps.getWritePointer (0), n);
+    for (int c = 0; c < channels; ++c)
+    {
+        auto* x = buffer.getWritePointer (c);
+        if (moves) for (int i = 0; i < n; ++i) x[i] *= ramp[i];
+        else       for (int i = 0; i < n; ++i) x[i] *= now;
+    }
+}
+
 void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains, bool tapChains) noexcept
 {
     jassert (n <= maxBlock);
@@ -137,16 +159,7 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
         input.copyFrom (c, 0, io, c, 0, n);
     for (int c = ch; c < numCh; ++c)
         input.clear (c, 0, n);
-    {
-        auto g = inGain;   // same ramp for every channel
-        for (int c = 0; c < numCh; ++c)
-        {
-            g = inGain;
-            auto* x = input.getWritePointer (c);
-            for (int i = 0; i < n; ++i) x[i] *= g.getNext();
-        }
-        inGain = g;
-    }
+    applyGain (inGain, input, numCh, n);
 
     juce::AudioBuffer<float> inView (input.getArrayOfWritePointers(), numCh, n);
     crossover.process (inView, bandBuffers.data(), n);
@@ -197,22 +210,27 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
             addToTaps (b, dry, wet, ch, total - chainLatency[bi], n);
 
         // out = audible * (dry + mix * (wet * level - dry)); bypass passes the band untouched.
-        auto lv = level[bi], mx = wetMix[bi], au = audible[bi];
+        auto &lv = level[bi], &mx = wetMix[bi], &au = audible[bi];
+        const bool moves = lv.isSmoothing() || mx.isSmoothing() || au.isSmoothing();
+        const float l = lv.getCurrent(), m = mx.getCurrent(), a = au.getCurrent();
+        const float* const ls = ramps.getReadPointer (0);
+        const float* const ms = ramps.getReadPointer (1);
+        const float* const as = ramps.getReadPointer (2);
+        if (moves)
+        {
+            lv.fillRamp (ramps.getWritePointer (0), n);
+            mx.fillRamp (ramps.getWritePointer (1), n);
+            au.fillRamp (ramps.getWritePointer (2), n);
+        }
         for (int c = 0; c < numCh; ++c)
         {
-            lv = level[bi]; mx = wetMix[bi]; au = audible[bi];
             auto* w = wet.getWritePointer (c);
             const auto* d = dry.getReadPointer (c);
-            if (bypass)
-                for (int i = 0; i < n; ++i) { mx.getNext(); lv.getNext(); w[i] = d[i] * au.getNext(); }
-            else
-                for (int i = 0; i < n; ++i)
-                {
-                    const float m = mx.getNext(), l = lv.getNext();
-                    w[i] = (d[i] + m * (w[i] * l - d[i])) * au.getNext();
-                }
+            if (bypass && moves)  for (int i = 0; i < n; ++i) w[i] = d[i] * as[i];
+            else if (bypass)      for (int i = 0; i < n; ++i) w[i] = d[i] * a;
+            else if (moves)       for (int i = 0; i < n; ++i) w[i] = (d[i] + ms[i] * (w[i] * ls[i] - d[i])) * as[i];
+            else                  for (int i = 0; i < n; ++i) w[i] = (d[i] + m * (w[i] * l - d[i])) * a;
         }
-        level[bi] = lv; wetMix[bi] = mx; audible[bi] = au;
 
         alignDelay[bi].setDelay (total - chainLatency[bi]);
         alignDelay[bi].process (wet, n);
@@ -232,14 +250,7 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
         tapOut.finish (n);
     }
 
-    auto g = outGain;
-    for (int c = 0; c < ch; ++c)
-    {
-        g = outGain;
-        auto* x = io.getWritePointer (c);
-        for (int i = 0; i < n; ++i) x[i] *= g.getNext();
-    }
-    outGain = g;
+    applyGain (outGain, io, ch, n);
 }
 
 } // namespace stsplit
