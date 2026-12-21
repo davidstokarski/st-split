@@ -154,12 +154,28 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
     const int ch = juce::jmin (numCh, io.getNumChannels());
     if (n <= 0 || ch <= 0) return;
 
-    // ---- input gain into a private buffer (the crossover input must not alias its outputs)
-    for (int c = 0; c < ch; ++c)
-        input.copyFrom (c, 0, io, c, 0, n);
-    for (int c = ch; c < numCh; ++c)
-        input.clear (c, 0, n);
-    applyGain (inGain, input, numCh, n);
+    // ---- input gain into a private buffer (the crossover input must not alias its outputs); copy and gain in one pass
+    if (inGain.isSmoothing())
+    {
+        for (int c = 0; c < ch; ++c)
+            input.copyFrom (c, 0, io, c, 0, n);
+        for (int c = ch; c < numCh; ++c)
+            input.clear (c, 0, n);
+        applyGain (inGain, input, numCh, n);
+    }
+    else
+    {
+        const float g = inGain.getCurrent();
+        for (int c = 0; c < ch; ++c)
+        {
+            const float* src = io.getReadPointer (c);
+            float* dst = input.getWritePointer (c);
+            if (juce::exactlyEqual (g, 1.0f)) std::copy_n (src, n, dst);   // x * 1 is x
+            else for (int i = 0; i < n; ++i) dst[i] = src[i] * g;
+        }
+        for (int c = ch; c < numCh; ++c)
+            input.clear (c, 0, n);
+    }
 
     juce::AudioBuffer<float> inView (input.getArrayOfWritePointers(), numCh, n);
     crossover.process (inView, bandBuffers.data(), n);
@@ -182,27 +198,28 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
     }
     tapped = tapChains;
 
-    for (int c = 0; c < ch; ++c)
-        io.clear (c, 0, n);
-
     for (int b = 0; b < kMaxBands; ++b)
     {
         const auto bi = (size_t) b;
         juce::AudioBuffer<float> wet (bandBuffers[bi].getArrayOfWritePointers(), numCh, n);
-        juce::AudioBuffer<float> dry (dryBuffers[bi].getArrayOfWritePointers(), numCh, n);
-        for (int c = 0; c < numCh; ++c)
-            dry.copyFrom (c, 0, wet, c, 0, n);
-
         const bool bypass = settings.bands[bi].bypass;
+
+        // A band whose chain is empty (and so has no latency) or is bypassed: dry and wet are the band itself, so no copies.
+        const bool asItIs = chainLatency[bi] == 0 && (bypass || (chains != nullptr && chains->isBandEmpty (b)));
+        juce::AudioBuffer<float> dry (asItIs ? bandBuffers[bi].getArrayOfWritePointers() : dryBuffers[bi].getArrayOfWritePointers(), numCh, n);
+        if (! asItIs)
+            for (int c = 0; c < numCh; ++c)
+                dry.copyFrom (c, 0, wet, c, 0, n);
+
         bool processed = bypass;
         if (! bypass && chains != nullptr)
             processed = chains->processBand (b, wet, n);
 
-        // Dry: aligned with the chain's output.
+        // Dry: aligned with the chain's output (a delay of 0 leaves it as it is and only keeps the line's history).
         dryDelay[bi].setDelay (chainLatency[bi]);
         dryDelay[bi].process (dry, n);
 
-        if (bypass || ! processed)
+        if ((bypass || ! processed) && ! asItIs)
             for (int c = 0; c < numCh; ++c)
                 wet.copyFrom (c, 0, dry, c, 0, n);
 
@@ -238,8 +255,17 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
         float peak = 0.0f;
         for (int c = 0; c < ch; ++c)
         {
-            io.addFrom (c, 0, wet, c, 0, n);
-            peak = juce::jmax (peak, wet.getMagnitude (c, 0, n));
+            // the first band is copied (0 + x is x), the others added; the peak on the way
+            const float* w = wet.getReadPointer (c);
+            float* o = io.getWritePointer (c);
+            st::dsp::Float4 most = st::dsp::four (0.0f);
+            int i = 0;
+            if (b == 0)
+                for (; i + 4 <= n; i += 4) { const auto v = st::dsp::load4 (w + i); st::dsp::store4 (o + i, v); most = st::dsp::larger (most, st::dsp::magnitude (v)); }
+            else
+                for (; i + 4 <= n; i += 4) { const auto v = st::dsp::load4 (w + i); st::dsp::store4 (o + i, st::dsp::load4 (o + i) + v); most = st::dsp::larger (most, st::dsp::magnitude (v)); }
+            for (; i < n; ++i) { o[i] = b == 0 ? w[i] : o[i] + w[i]; peak = juce::jmax (peak, std::abs (w[i])); }
+            for (int k = 0; k < 4; ++k) peak = juce::jmax (peak, st::dsp::lane (most, k));
         }
         bandPeak[bi].store (juce::jmax (peak, bandPeak[bi].load (std::memory_order_relaxed) * 0.9f), std::memory_order_relaxed);
     }
@@ -250,7 +276,8 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
         tapOut.finish (n);
     }
 
-    applyGain (outGain, io, ch, n);
+    if (outGain.isSmoothing() || ! juce::exactlyEqual (outGain.getCurrent(), 1.0f))   // x * 1 is x
+        applyGain (outGain, io, ch, n);
 }
 
 } // namespace stsplit

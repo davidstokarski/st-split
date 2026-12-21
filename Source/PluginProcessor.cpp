@@ -132,6 +132,17 @@ void StSplitProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         buffer.clear (c, 0, total);
     if (! prepared) return;
 
+    // a sample that is not a number would stay in the crossover's filters for good: such samples become silence
+    for (int c = 0; c < juce::jmin (numIn, buffer.getNumChannels()); ++c)
+    {
+        float* p = buffer.getWritePointer (c);
+        float test = 0.0f;
+        for (int i = 0; i < total; ++i) test += p[i] * 0.0f;   // stays 0 unless a sample is infinite or not a number
+        if (std::isnan (test))
+            for (int i = 0; i < total; ++i)
+                if (! std::isfinite (p[i])) p[i] = 0.0f;
+    }
+
     inputMeter.push (buffer, total);
     preAnalyzer.push (buffer, total);
 

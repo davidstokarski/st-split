@@ -108,6 +108,7 @@ public:
         ~AudioScope() override;
         int getBandLatency (int band) const noexcept override;
         bool processBand (int band, juce::AudioBuffer<float>&, int numSamples) noexcept override;
+        bool isBandEmpty (int band) const noexcept override { return locked && host.live.count[(size_t) band] == 0; }
 
     private:
         ChainHost& host;

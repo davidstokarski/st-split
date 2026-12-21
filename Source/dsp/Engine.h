@@ -13,6 +13,9 @@ struct BandProcessor
     /** Processes the band in place. Returns false if the chain could not run this block (e.g. it is being edited);
         the engine then substitutes the latency-aligned dry signal so the output stays continuous. */
     virtual bool processBand (int band, juce::AudioBuffer<float>& buffer, int numSamples) noexcept = 0;
+    /** True if processBand (band, ...) would run and leave the buffer as it is (no plug-ins in the band), so the engine
+        can skip copying it. */
+    virtual bool isBandEmpty (int) const noexcept { return false; }
 };
 
 struct EngineSettings
