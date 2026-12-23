@@ -2,7 +2,7 @@
 
 Split a track at any frequency and run **your own plug-ins** on each side: a compressor on everything below
 400 Hz, a distortion on everything above it, any Audio Unit or VST3 you own. VST3 and AU for macOS
-(Apple Silicon + Intel), VST3 for Windows. Built on [st-shell](https://github.com/davidstokarski/st-shell).
+(Apple Silicon + Intel), VST3 for Windows and Linux. Built on [st-shell](https://github.com/davidstokarski/st-shell).
 
 ![ST Split](docs/screenshot.png)
 
@@ -10,6 +10,7 @@ Split a track at any frequency and run **your own plug-ins** on each side: a com
 
 **[⬇ Download ST Split for macOS (VST3 + AU)](https://github.com/davidstokarski/st-split/releases/latest/download/ST-Split-macOS.zip)**
 · **[⬇ Download ST Split for Windows (VST3)](https://github.com/davidstokarski/st-split/releases/latest/download/ST-Split-Windows.zip)**
+· **[⬇ Download ST Split for Linux (VST3)](https://github.com/davidstokarski/st-split/releases/latest/download/ST-Split-Linux.tar.gz)**
 — or pick a version on the [Releases page](https://github.com/davidstokarski/st-split/releases).
 
 On macOS:
@@ -23,6 +24,9 @@ On macOS:
 
 On Windows (64-bit, VST3), extract the zip and run `Install.cmd`, or copy `ST Split.vst3` to
 `C:\Program Files\Common Files\VST3\`. The builds aren't code-signed yet: if Windows warns you, choose More info, then Run anyway.
+
+On Linux (64-bit Intel / AMD, VST3; Ubuntu 22.04, Debian 12, Fedora 36 or newer), extract the archive and run `./install.sh`,
+or copy `ST Split.vst3` to `~/.vst3/`.
 
 ## Features
 
