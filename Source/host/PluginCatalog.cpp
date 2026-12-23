@@ -77,12 +77,14 @@ juce::File PluginCatalog::getScannerFor (const juce::File& binary)
 {
    #if JUCE_WINDOWS
     const juce::String name ("ST Split Scanner.exe");
-    // The standalone program is a single .exe, not a bundle: its Helpers folder is next to it.
-    if (const auto beside = binary.getSiblingFile ("Helpers").getChildFile (name); beside.existsAsFile()) return beside;
    #else
     const juce::String name ("ST Split Scanner");
    #endif
-    // <bundle>/Contents/<MacOS | x86_64-win>/<binary>  ->  <bundle>/Contents/Helpers/<scanner>
+   #if ! JUCE_MAC
+    // The standalone program is a single file there, not a bundle: its Helpers folder is next to it.
+    if (const auto beside = binary.getSiblingFile ("Helpers").getChildFile (name); beside.existsAsFile()) return beside;
+   #endif
+    // <bundle>/Contents/<MacOS | x86_64-win | x86_64-linux>/<binary>  ->  <bundle>/Contents/Helpers/<scanner>
     return binary.getParentDirectory().getParentDirectory().getChildFile ("Helpers").getChildFile (name);
 }
 

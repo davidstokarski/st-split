@@ -73,13 +73,16 @@ target_compile_definitions(STSplitScanner PRIVATE
 target_link_libraries(STSplitScanner
     PRIVATE juce::juce_audio_processors_headless
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+if(TARGET st::st_portable)
+    target_link_libraries(STSplitScanner PRIVATE st::st_portable)   # ships with the plug-in: no C++ runtime to install
+endif()
 
 foreach(format AU VST3 Standalone)
     if(TARGET STSplit_${format})
-        # <bundle>/Contents/Helpers, next to the folder with the binary (MacOS, x86_64-win). Windows' standalone
-        # program has no bundle: the folder is next to the .exe. See PluginCatalog::getScannerFor.
+        # <bundle>/Contents/Helpers, next to the folder with the binary (MacOS, x86_64-win, x86_64-linux). Off macOS the
+        # standalone program has no bundle: the folder is next to it. See PluginCatalog::getScannerFor.
         set(helpers "$<TARGET_FILE_DIR:STSplit_${format}>/../Helpers")
-        if(WIN32 AND format STREQUAL "Standalone")
+        if(NOT APPLE AND format STREQUAL "Standalone")
             set(helpers "$<TARGET_FILE_DIR:STSplit_${format}>/Helpers")
         endif()
         add_dependencies(STSplit_${format} STSplitScanner)
