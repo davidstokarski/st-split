@@ -517,8 +517,8 @@ void ChainHost::reconcile (bool fullReload)
     }
 
     // Leftovers are gone from the tree: close their editors, swap them out of the audio snapshot, then destroy.
-    for (auto& [uid, s] : pool)
-        listeners.call ([&uid] (Listener& l) { l.slotRemoved (uid); });
+    for (auto& entry : pool)   // (not a structured binding: clang 15, the Linux build, can't capture one)
+        listeners.call ([&entry] (Listener& l) { l.slotRemoved (entry.first); });
     publish();
     pool.clear();
 
