@@ -29,7 +29,8 @@ int main (int argc, char* argv[])
     }
     SetErrorMode (SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
    #else
-    const juce::StringArray args (argv + 1, argc - 1);
+    juce::StringArray args;   // (made from char* directly, it would take them as plain ASCII: no accents, no Japanese)
+    for (int i = 1; i < argc; ++i) args.add (juce::String::fromUTF8 (argv[i]));
    #endif
     const int vst3Index = args.indexOf ("--vst3"), outIndex = args.indexOf ("--out");
     if (vst3Index < 0 || outIndex < 0 || args[vst3Index + 1].isEmpty() || args[outIndex + 1].isEmpty())

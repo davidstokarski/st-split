@@ -347,8 +347,8 @@ static int runTests()
             PluginCatalog::setScannerExecutable (bundledHelper);
         }
 
-       #if ! JUCE_MAC
-        // A path outside the system's code page reaches the helper intact.
+        // A path outside plain ASCII (and the system's code page) reaches the helper intact.
+        if (testVst3().isDirectory())
         {
             const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
                                     .getChildFile (juce::String::fromUTF8 ("ST Split \xe3\x83\x86\xe3\x82\xb9\xe3\x83\x88"));
@@ -360,6 +360,7 @@ static int runTests()
             folder.deleteRecursively();
         }
 
+       #if ! JUCE_MAC
         // The whole scan as the plug-in runs it: background thread, one helper per bundle, results in the list.
         {
             PluginCatalog::setSearchPath (juce::FileSearchPath (STSPLIT_FIXTURES));
