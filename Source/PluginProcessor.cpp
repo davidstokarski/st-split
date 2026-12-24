@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "ui/Style.h"
+#include "ui/Strip.h"
 
 using namespace stsplit;
 
@@ -32,6 +33,9 @@ StSplitProcessor::StSplitProcessor()
     mix.bind (apvts, ids::mix);
     slope.bind (apvts, ids::slope);
     numBands.bind (apvts, ids::numBands);
+    bypassAll.bind (apvts, ids::bypass);
+    presets.keepParameters = { ids::bypass };
+    ab.keepParameters = { ids::bypass };
     apvts.addParameterListener (ids::numBands, this);
     for (int i = 0; i < kMaxCrossovers; ++i)
         crossovers[(size_t) i].bind (apvts, ids::crossover (i));
@@ -132,6 +136,11 @@ void StSplitProcessor::updateEngineSettings() noexcept
         band.mix = r.mix.get() * 0.01f;
         band.bypass = r.bypass.getBool();
         band.audible = ! (r.mute.getBool() || (anySolo && ! r.solo.getBool()));
+    }
+    if (bypassAll.getBool())   // the bands as they came in, only as late as the plug-ins are: these keep running, so switching doesn't click
+    {
+        s.inputGainDb = s.outputGainDb = s.mix = 0.0f;
+        for (auto& band : s.bands) band.audible = true;
     }
     engine.setSettings (s);
 }
@@ -322,6 +331,24 @@ void StSplitProcessor::removeSplit (int split, int keepBand)
     undoManager.takeValues();
     chains.removeBand (gone);
     handleUpdateNowIfNeeded();
+}
+
+void StSplitProcessor::countTaps (int change)
+{
+    const juce::ScopedLock lock (tapLock);
+    numTaps += change;
+    chainInAnalyzer.setActive (numTaps > 0);
+    chainOutAnalyzer.setActive (numTaps > 0);
+}
+
+std::unique_ptr<juce::Component> StSplitProcessor::createStripView() { return std::make_unique<SplitStrip> (*this); }
+
+st::InstanceRegistry::Card StSplitProcessor::getCard() const
+{
+    juce::StringArray words { "bands crossover" };
+    for (int b = 0; b < getNumBands(); ++b)
+        for (auto& slot : chains.getSlots (b)) words.addIfNotAlreadyThere (slot.name);
+    return { "Split", "M2.1 7.2A4.9 4.9 0 1 0 11.9 7.2A4.9 4.9 0 1 0 2.1 7.2ZM6.1 10.8A4.9 4.9 0 1 0 15.9 10.8A4.9 4.9 0 1 0 6.1 10.8Z", words.joinIntoString (" ") };
 }
 
 juce::AudioProcessorEditor* StSplitProcessor::createEditor()

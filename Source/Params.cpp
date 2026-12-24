@@ -86,6 +86,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     layout.add (std::move (splits));
     for (int b = kReleasedBands; b < kMaxBands; ++b) layout.add (makeBand (b, 2));
 
+    // Added in 0.3.1: everything off, the power button of the card in the multiview
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::bypass, 3 }, "Bypass", false));
+
     return layout;
 }
 

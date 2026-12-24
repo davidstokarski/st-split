@@ -45,6 +45,7 @@ private:
     std::unique_ptr<stsplit::BandPanel> bandPanel, outgoingPanel;
     st::Animated panelX, panelFade, outgoingFade;
     stsplit::FooterBar footer;
+    st::BypassNote bypassNote;
     std::map<juce::String, std::unique_ptr<stsplit::PluginWindow>> windows;
     int selectedBand = 0;
     int shownBands = 0, panelBands = 0;   // how many bands the racks and names, and the panel, were made for

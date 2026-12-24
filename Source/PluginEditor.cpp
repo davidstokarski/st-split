@@ -8,7 +8,8 @@ StSplitEditor::StSplitEditor (StSplitProcessor& p)
     : EditorBase (p, designWidth, designHeight),
       proc (p),
       display (p),
-      footer (p)
+      footer (p),
+      bypassNote (p)
 {
     header.setProductName ("Split");
     header.setLogoColour (st::Theme::get().text);
@@ -44,6 +45,8 @@ StSplitEditor::StSplitEditor (StSplitProcessor& p)
     content.addAndMakeVisible (*panelGlass);
 
     content.addAndMakeVisible (footer);
+    content.addChildComponent (bypassNote);
+    bypassNote.refresh();
     footer.setBufferedToImage (true);
     header.setBufferedToImage (true);
 
@@ -289,5 +292,6 @@ void StSplitEditor::layout (juce::Rectangle<int>)
     auto all = getContent().getLocalBounds();
     footer.setBounds (all.removeFromBottom (footerHeight));
     display.setBounds (all);
+    bypassNote.setBounds (st::BypassNote::getBoundsIn (all));
     animate (0.0);
 }

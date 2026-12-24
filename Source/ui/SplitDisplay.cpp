@@ -76,8 +76,6 @@ SplitDisplay::SplitDisplay (StSplitProcessor& p)
 SplitDisplay::~SplitDisplay()
 {
     proc.getChains().removeListener (this);
-    proc.chainInAnalyzer.setActive (false);
-    proc.chainOutAnalyzer.setActive (false);
 }
 
 void SplitDisplay::setAnalyzerMode (AnalyzerMode m)
@@ -86,8 +84,8 @@ void SplitDisplay::setAnalyzerMode (AnalyzerMode m)
     const bool plain = m == AnalyzerMode::post || m == AnalyzerMode::preAndPost;
     proc.preAnalyzer.setActive (m == AnalyzerMode::preAndPost);
     proc.postAnalyzer.setActive (plain);
-    proc.chainInAnalyzer.setActive (m == AnalyzerMode::changes);
-    proc.chainOutAnalyzer.setActive (m == AnalyzerMode::changes);
+    if (m != AnalyzerMode::changes) changesTap.reset();
+    else if (changesTap == nullptr) changesTap = std::make_unique<StSplitProcessor::ChangesTap> (proc);
     if (! plain) { preSpectrum.clear(); postSpectrum.clear(); }
     changes.clear();   // its taps stand still while off: start from nothing
     raster.markDirty();

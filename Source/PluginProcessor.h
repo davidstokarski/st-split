@@ -17,6 +17,10 @@ public:
 
     bool hasEditor() const override { return true; }
     juce::AudioProcessorEditor* createEditor() override;
+    std::unique_ptr<juce::Component> createStripView() override;
+    int getStripWidth (int height) const override { return st::CardView::widthFor (height, 1.2f, 4); }
+    st::InstanceRegistry::Card getCard() const override;
+    juce::RangedAudioParameter* getCardBypass() const override { return apvts.getParameter (stsplit::ids::bypass); }
     double getTailLengthSeconds() const override { return chains.getTailSeconds(); }
 
     void getStateInformation (juce::MemoryBlock&) override;
@@ -31,13 +35,22 @@ public:
         do. The two are latency-aligned with each other, and identical sample for sample where nothing is changed.
 
         Off at first (AnalyzerSource::setActive (false)), unlike preAnalyzer / postAnalyzer: the taps run only while at
-        least one of them is active. Switch both on when the "Changes" view shows and off when it goes (also when the
-        editor closes). Nothing is written while off, so start with cleared displays.
+        least one of them is active. Hold a ChangesTap while you show them. Nothing is written while off, so start with cleared displays.
 
         To compare them sample by sample use the history taps, not the FIFOs (a FIFO drops samples on its own when it is
         full): every block goes to chainInAnalyzer first, so with w = chainOutAnalyzer.getHistoryPosition(),
         readFrom (w - n, ..., n) gives the same n samples from both. */
     st::AnalyzerSource chainInAnalyzer, chainOutAnalyzer;
+    /** Whoever shows the taps (the window, a card in a multiview) holds one of these while it does; they run while there is one. */
+    class ChangesTap
+    {
+    public:
+        explicit ChangesTap (StSplitProcessor& p) : proc (p) { proc.countTaps (1); }
+        ~ChangesTap() { proc.countTaps (-1); }
+    private:
+        StSplitProcessor& proc;
+        JUCE_DECLARE_NON_COPYABLE (ChangesTap)
+    };
 
     //==============================================================================
     // The splits and bands in use. Bands count from the bottom; split i lies between band i and band i + 1.
@@ -70,7 +83,10 @@ private:
     stsplit::ChainHost chains;
     bool prepared = false;
 
-    st::params::Ref inGain, outGain, mix, slope, numBands;
+    st::params::Ref inGain, outGain, mix, slope, numBands, bypassAll;
+    juce::CriticalSection tapLock;
+    int numTaps = 0;
+    void countTaps (int change);
     std::array<st::params::Ref, stsplit::kMaxCrossovers> crossovers;
     struct BandRefs { st::params::Ref level, mix, mute, solo, bypass; };
     std::array<BandRefs, stsplit::kMaxBands> bandRefs;

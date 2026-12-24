@@ -20,6 +20,7 @@ namespace ids
     inline const juce::String mix        = "mix";
     inline const juce::String slope      = "xover_slope";
     inline const juce::String numBands   = "num_bands";
+    inline const juce::String bypass     = "bypass";
 
     inline juce::String crossover (int i) { return "xover_" + juce::String (i + 1); }
 

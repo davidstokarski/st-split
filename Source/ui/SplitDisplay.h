@@ -76,6 +76,7 @@ private:
     StSplitProcessor& proc;
     st::SpectrumAnalyzer preSpectrum, postSpectrum;
     ChangesAnalyzer changes;
+    std::unique_ptr<StSplitProcessor::ChangesTap> changesTap;   // while the "Changes" view shows
     SpectrumRaster raster;
     AnalyzerMode analyzerMode = AnalyzerMode::off;
     int selected = 0, hoverBand = -1;

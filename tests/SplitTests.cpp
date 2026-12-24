@@ -9,6 +9,8 @@
  #include <AudioToolbox/AudioUnitUtilities.h>
 #endif
 #include <st_shell/testing/st_gestures.h>
+#include <st_shell/testing/st_cards.h>
+#include "ui/Strip.h"
 
 using namespace stsplit;
 
@@ -574,6 +576,97 @@ void testDisplay (const juce::PluginDescription& effect)
     press ({ xFor (3000.0f), stripY });
     check (p.getNumBands() == kMaxBands, "no seventh band");
 }
+/** The card in the multiview. */
+void testCard (const juce::PluginDescription& effect, const juce::PluginDescription& other)
+{
+    std::cout << "The card in the multiview\n";
+    auto report = [] (bool ok, const juce::String& what) { check (ok, what); };
+    StSplitProcessor p;
+    p.prepareToPlay (48000.0, 512);
+    p.setCrossover (0, 220.0f, true);
+    p.getChains().addPlugin (0, 0, other);
+    p.addSplit (2200.0f);
+    p.getChains().addPlugin (1, 0, effect);
+    p.getChains().addPlugin (1, 1, other);
+    p.getChains().addPlugin (2, 0, effect);
+    p.getChains().addPlugin (2, 1, effect);
+    p.getChains().handlePendingChanges();
+    st::pumpMessages (0.4);
+    setBand (p, 0, "level", -1.5f);
+    setBand (p, 1, "level", 3.0f);
+    p.getChains().setSlotBypassed (p.getChains().getSlots (2)[1].uid, true);
+    p.getChains().handlePendingChanges();
+    check (! p.chainInAnalyzer.isActive(), "no taps without a card");
+    st::testing::checkCard (p, report);
+    check (! p.chainInAnalyzer.isActive() && ! p.chainOutAnalyzer.isActive(), "the taps go off with the card");
+
+    auto view = p.createStripView();
+    auto* card = dynamic_cast<SplitStrip*> (view.get());
+    if (card == nullptr) { check (false, "it is a SplitStrip"); return; }
+    card->setSize (680, 148);
+    card->tick (0.03);
+    check (p.chainInAnalyzer.isActive() && p.chainOutAnalyzer.isActive(), "an open card listens to the plug-ins");
+    check (card->getSelectedBand() == 1 && card->getNumKnobs() == 4, "starts with the middle band, four knobs");
+    const auto area = card->getPluginArea (2, 0);
+    check (! area.isEmpty() && card->pictureArea().contains (area), "a plug-in has its place in the rack");
+    st::testing::click (*card, area.getCentre());
+    p.getChains().handlePendingChanges();
+    check (p.getChains().getSlots (2)[0].bypassed && card->getSelectedBand() == 2, "a click switches the plug-in off and selects its band");
+    st::testing::click (*card, area.getCentre());
+    p.getChains().handlePendingChanges();
+    check (! p.getChains().getSlots (2)[0].bypassed, "and on again");
+    {
+        auto second = p.createStripView();
+        second->setSize (300, 116);
+        dynamic_cast<st::CardView*> (second.get())->tick (0.03);
+    }
+    check (p.chainInAnalyzer.isActive(), "another card that goes leaves the taps to this one");
+
+    // every number of bands, also with more plug-ins than there is room for
+    for (int i = 0; i < 4; ++i) p.getChains().addPlugin (0, 1, other);
+    for (float hz : { 700.0f, 6000.0f, 90.0f })
+    {
+        p.addSplit (hz);
+        p.getChains().handlePendingChanges();
+        for (auto& s : st::testing::cardSizes())
+        {
+            card->setSize (s.getWidth(), s.getHeight());
+            card->tick (0.03);
+            (void) card->createComponentSnapshot (card->getLocalBounds());
+        }
+    }
+    st::pumpMessages (0.3);
+    check (p.getNumBands() == 6, "six bands");
+    if (const auto folder = juce::SystemStats::getEnvironmentVariable ("ST_CARD_SHOTS", {}); folder.isNotEmpty())
+    {
+        st::testing::CardSound sound (p);
+        st::testing::shootCard (p, juce::File (folder).getChildFile ("Split six bands.png"), [&sound] { sound.play (1.0 / 30.0); });
+    }
+    view.reset();
+
+    // bypassed: the bands' own sum, whatever is set
+    StSplitProcessor clean, off;
+    for (auto* q : { &clean, &off }) q->prepareToPlay (48000.0, 512);
+    setBand (off, 0, "level", 12.0f);
+    setBand (off, 1, "mute", 1.0f);
+    off.param (ids::inputGain).setValueNotifyingHost (0.9f);
+    off.param (ids::outputGain).setValueNotifyingHost (0.1f);
+    off.param (ids::bypass).setValueNotifyingHost (1.0f);
+    float most = 0.0f, loudest = 0.0f;
+    juce::MidiBuffer midi;
+    for (int block = 0, at = 0; block < 60; ++block)
+    {
+        juce::AudioBuffer<float> a (2, 512), b (2, 512);
+        for (int i = 0; i < 512; ++i, ++at) for (int c = 0; c < 2; ++c) { a.setSample (c, i, 0.3f * noiseAt (at)); b.setSample (c, i, 0.3f * noiseAt (at)); }
+        clean.processBlock (a, midi);
+        off.processBlock (b, midi);
+        if (block > 30) for (int i = 0; i < 512; ++i) { most = juce::jmax (most, std::abs (a.getSample (0, i) - b.getSample (0, i))); loudest = juce::jmax (loudest, std::abs (a.getSample (0, i))); }
+    }
+    check (loudest > 0.05f && most < 1.0e-5f, "bypassed: what an untouched instance gives (" + juce::String (most, 7) + ")");
+    off.presets.loadPreset (1);
+    check (off.param (ids::bypass).getValue() > 0.5f, "a preset leaves the bypass alone");
+}
+
 }
 
 int runSplitTests (const juce::PluginDescription& effect, const juce::PluginDescription& other)
@@ -587,5 +680,6 @@ int runSplitTests (const juce::PluginDescription& effect, const juce::PluginDesc
    #endif
     testRestoring (effect, other);
     testDisplay (effect);
+    testCard (effect, other);
     return failures;
 }
