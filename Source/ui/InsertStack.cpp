@@ -21,7 +21,7 @@ InsertSlot::InsertSlot (InsertStack& s, const ChainHost::SlotInfo& i) : stack (s
     {
         if (info.latencySamples > 0)
             tip << "\nLatency " << juce::String (1000.0 * info.latencySamples / juce::jmax (1.0, stack.getProcessor().getSampleRate()), 1) << " ms";
-        tip << "\nClick to open. " << st::platform::kAltKey << "-click bypasses, " << st::platform::kCmdKey << "-click removes, drag to reorder or move to the other band.";
+        tip << "\nClick to open. " << st::platform::kAltKey << "-click bypasses, " << st::platform::kCmdKey << "-click removes, drag to reorder or move to another band.";
     }
     setTooltip (tip);
 }
@@ -67,7 +67,7 @@ void InsertSlot::paint (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
     const auto white = juce::Colours::white;
-    const auto colour = getBandColour (stack.getBand());
+    const auto colour = stack.getColour();
     const bool failed = info.status == ChainHost::Status::failed, loading = info.status == ChainHost::Status::loading;
     const float hover = hoverAmt.current;
     const auto r = getLocalBounds().toFloat();
@@ -206,14 +206,15 @@ void InsertSlot::showContextMenu()
                [safe, uid] { if (safe != nullptr && safe->onOpenEditor) safe->onOpenEditor (uid); });
     m.addItem ("Bypass", true, info.bypassed, [&chains, uid, b = ! info.bypassed, safe] { if (safe != nullptr) chains.setSlotBypassed (uid, b); });
     m.addSeparator();
-    for (int other = 0; other < kMaxBands; ++other)
+    const int numBands = stack.getProcessor().getNumBands();
+    for (int other = 0; other < numBands; ++other)
         if (other != band)
-            m.addItem ("Move to " + getBandName (other) + " band", chains.canAdd (other), false,
+            m.addItem ("Move to " + getBandName (other, numBands) + " band", chains.canAdd (other), false,
                        [&chains, uid, other, safe] { if (safe != nullptr) chains.moveSlot (uid, other, kMaxSlots); });
     m.addItem ("Replace with" + style::ellipsis(), [self = juce::Component::SafePointer<InsertSlot> (this), &chains, uid, safe, name = info.name]
     {
         if (safe == nullptr || self == nullptr) return;
-        PluginBrowser::show (*self, self->getLocalBounds(), chains.getCatalog(), safe->getBand(), "Replace", name,
+        PluginBrowser::show (*self, self->getLocalBounds(), chains.getCatalog(), safe->getBand(), safe->getColour(), "Replace", name,
                              [&chains, uid, safe] (const juce::PluginDescription& d) { if (safe != nullptr) chains.replacePlugin (uid, d); });
     });
     m.addSeparator();
@@ -286,12 +287,10 @@ void InsertStack::showAddMenu (int index, juce::Component* target)
 {
     if (! proc.getChains().canAdd (band)) return;
     auto safe = juce::Component::SafePointer<InsertStack> (this);
-    const auto lo = band > 0 ? st::params::formatHz (proc.getCrossover (band - 1)) : juce::String();
-    const auto hi = band < kMaxBands - 1 ? st::params::formatHz (proc.getCrossover (band)) : juce::String();
     auto& anchor = target != nullptr ? *target : *static_cast<juce::Component*> (this);
     const auto area = target != nullptr ? target->getLocalBounds() : slotBounds (juce::jmin (slots.size(), kMaxSlots - 1));
-    PluginBrowser::show (anchor, area, proc.getChains().getCatalog(), band, "Add to " + getBandName (band),
-                         lo.isEmpty() ? "below " + hi : hi.isEmpty() ? "above " + lo : lo + " - " + hi,
+    PluginBrowser::show (anchor, area, proc.getChains().getCatalog(), band, getColour(),
+                         "Add to " + getBandName (band, proc.getNumBands()), proc.getBandRangeText (band),
                          [safe, index] (const juce::PluginDescription& d)
     {
         if (auto* self = safe.getComponent())
@@ -354,7 +353,7 @@ void InsertStack::paintOverChildren (juce::Graphics& g)
 {
     if (dropIndex < 0) return;
     const float y = juce::jmax (1.0f, rowTop (dropIndex) - 1.0f);
-    g.setColour (dropRefused ? st::Theme::get().danger : getBandColour (band));
+    g.setColour (dropRefused ? st::Theme::get().danger : getColour());
     g.fillRoundedRectangle (8.0f, y, (float) getWidth() - 16.0f, 2.0f, 1.0f);
 }
 

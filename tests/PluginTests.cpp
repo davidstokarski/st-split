@@ -134,7 +134,7 @@ void engineTests()
 
     // ---- A chain with latency on one band: every band (and the dry part of partial mixes) stays aligned,
     //      so the result equals the plain split delayed by the chain latency.
-    for (int delayedBand = 0; delayedBand < kMaxBands; ++delayedBand)
+    for (int delayedBand = 0; delayedBand < 2; ++delayedBand)
         for (float bandMix : { 1.0f, 0.5f })
         {
             const int delay = 137, total = 48000, block = 256;
@@ -238,6 +238,7 @@ int uiTests (const juce::PluginDescription& effect);   // UiTests.cpp; returns t
 //==============================================================================
 int runStateCompat();   // StateCompat.cpp
 int runTapTests();      // TapTests.cpp
+int runSplitTests (const juce::PluginDescription& effect, const juce::PluginDescription& other);   // SplitTests.cpp
 
 static int runTests()
 {
@@ -565,6 +566,7 @@ static int runTests()
 
     proc.reset();
     failures += uiTests (*delay);
+    failures += runSplitTests (*delay, *limiter);
     failures += runTapTests();
     failures += runStateCompat();
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURES") << "\n";
@@ -698,6 +700,28 @@ struct SnapshotApp : juce::JUCEApplicationBase
             if (auto* b = PluginBrowser::getOpen()) b->setQuery (PluginCatalog::hasAudioUnits ? "AU" : "VST3");
         } });
         snap->jobs.push_back ({ [&p] { p.param (ids::slope).setValueNotifyingHost (1.0f); }, "06_slope_48" });
+        // several splits: three bands, the pointer in the strip that adds one, six bands, and splits as close as they go
+        auto setHz = [&p] (int i, float hz) { auto& x = p.param (ids::crossover (i)); x.setValueNotifyingHost (x.convertTo0to1 (hz)); };
+        snap->jobs.push_back ({ [&p, setHz]
+        {
+            p.presets.loadPreset (0);
+            p.getChains().handlePendingChanges();
+            setHz (0, 180.0f);
+            p.addSplit (2600.0f);
+            auto& c = p.getChains();
+            if (auto d = findTestEffect ("nbeq")) c.addPlugin (0, 0, *d);
+            if (auto d = findTestEffect ("dist")) c.addPlugin (1, 0, *d);
+            if (auto d = findTestEffect ("lmtr")) c.addPlugin (1, 1, *d);
+            if (auto d = findTestEffect ("dely")) c.addPlugin (2, 0, *d);
+            p.uiState.setProperty ("selectedBand", 1, nullptr);
+        }, "07_three_bands" });
+        snap->jobs.push_back ({ {}, "08_add_split", 1.0f, [] (StSplitEditor& e)
+        {
+            auto& d = e.getDisplay();
+            d.mouseMove (st::testing::mouseEvent (d, { 560.0f, SplitDisplay::headerY + 34.0f }));
+        } });
+        snap->jobs.push_back ({ [&p] { p.addSplit (70.0f); p.addSplit (700.0f); p.addSplit (8000.0f); p.uiState.setProperty ("selectedBand", 3, nullptr); }, "09_six_bands" });
+        snap->jobs.push_back ({ [setHz] { float hz = 300.0f; for (int i = 0; i < kMaxCrossovers; ++i, hz *= 1.3f) setHz (i, hz); }, "10_close_splits" });
         snap->startTimerHz (60);
     }
 };
@@ -715,6 +739,12 @@ int main (int argc, char** argv)
     {
         juce::ScopedJuceInitialiser_GUI gui;
         return (args.contains ("--state-compat") ? runStateCompat() : runTapTests()) == 0 ? 0 : 1;
+    }
+    if (args.contains ("--splits"))
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        const auto delay = findTestEffect ("dely"), limiter = findTestEffect ("lmtr");
+        return delay && limiter && runSplitTests (*delay, *limiter) == 0 ? 0 : 1;
     }
     if (args.contains ("--snapshot"))
     {

@@ -221,7 +221,7 @@ PluginBrowser* PluginBrowser::getOpen()
     return current().getComponent();
 }
 
-void PluginBrowser::show (juce::Component& anchor, juce::Rectangle<int> anchorArea, PluginCatalog& catalog, int band,
+void PluginBrowser::show (juce::Component& anchor, juce::Rectangle<int> anchorArea, PluginCatalog& catalog, int band, juce::Colour colour,
                           const juce::String& title, const juce::String& subtitle, std::function<void (const juce::PluginDescription&)> onChosen)
 {
     if (auto* old = current().getComponent())
@@ -235,7 +235,7 @@ void PluginBrowser::show (juce::Component& anchor, juce::Rectangle<int> anchorAr
 
     auto* background = anchor.findParentComponentOfClass<GlassBackground>();
     if (background == nullptr) { jassertfalse; return; }   // it only ever opens inside the editor
-    auto* b = new PluginBrowser (catalog, *background, band, title, subtitle, std::move (onChosen));
+    auto* b = new PluginBrowser (catalog, *background, band, colour, title, subtitle, std::move (onChosen));
     current() = b;
     parent->addAndMakeVisible (b);
 
@@ -256,9 +256,9 @@ void PluginBrowser::show (juce::Component& anchor, juce::Rectangle<int> anchorAr
     parent->addComponentListener (b);
 }
 
-PluginBrowser::PluginBrowser (PluginCatalog& c, GlassBackground& background, int bandIndex, const juce::String& t1, const juce::String& t2,
+PluginBrowser::PluginBrowser (PluginCatalog& c, GlassBackground& background, int bandIndex, juce::Colour c1, const juce::String& t1, const juce::String& t2,
                               std::function<void (const juce::PluginDescription&)> onChosen)
-    : catalog (c), chosen (std::move (onChosen)), band (bandIndex), colour (getBandColour (band)), title (t1), subtitle (t2), glass (background, 14.4f, 0.5f)
+    : catalog (c), chosen (std::move (onChosen)), band (bandIndex), colour (c1), title (t1), subtitle (t2), glass (background, 14.4f, 0.5f)
 {
     const auto& t = st::Theme::get();
     if (catalog.needsInitialRefresh()) catalog.refresh();

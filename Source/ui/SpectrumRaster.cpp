@@ -71,7 +71,7 @@ void SpectrumRaster::colourColumns (const Look& look)
         const float at = area.getX() + ((float) x + 0.5f) / scale;
         auto c = look.bands[0];
         float s = look.strength[0];
-        for (int i = 0; i < kMaxCrossovers; ++i)
+        for (int i = 0; i < look.numBands - 1; ++i)
         {
             const float k = juce::jlimit (0.0f, 1.0f, (at - look.splits[(size_t) i] + blendWidth) / (2.0f * blendWidth));
             if (k <= 0.0f) break;

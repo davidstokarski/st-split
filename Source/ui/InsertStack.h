@@ -10,7 +10,7 @@ class InsertStack;
 /** One hosted plug-in as a row of its band's rack: power icon (band colour while it runs), name, and on the right a
     small level meter, or "Off" / "Not installed". Hovering swaps the right side for a remove button.
     Click opens the plug-in's window, the power icon or Option-click bypasses, Cmd-click removes, drag reorders or
-    moves it to the other band, right-click for more. */
+    moves it to another band, right-click for more. */
 class InsertSlot : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -50,7 +50,7 @@ private:
 //==============================================================================
 /** A band's plug-in rack, lying on one pane of smoked glass (GlassPane) inside the band's column: its plug-ins top to
     bottom (signal order), then "Add plug-in", which is always there until the band is full. The whole rack is a drop
-    target for rows dragged from either band. The editor positions it over its band every frame. */
+    target for rows dragged from any band. The editor positions it over its band every frame. */
 class InsertStack : public juce::Component, public juce::DragAndDropTarget, private ChainHost::Listener
 {
 public:
@@ -58,6 +58,7 @@ public:
     ~InsertStack() override;
 
     int getBand() const noexcept { return band; }
+    juce::Colour getColour() const { return getBandColour (band, proc.getNumBands()); }
     StSplitProcessor& getProcessor() noexcept { return proc; }
 
     /** Height of the rack's glass (glides when plug-ins come and go). The component itself is taller while a row is

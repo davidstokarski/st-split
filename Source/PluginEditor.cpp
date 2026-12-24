@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ui/PluginBrowser.h"
 #include "ui/Style.h"
 
 using namespace stsplit;
@@ -58,7 +59,8 @@ StSplitEditor::StSplitEditor (StSplitProcessor& p)
     followStoredAnalyzerMode();
 
     panelFade.snap (1.0f);
-    selectBand (juce::jlimit (0, kMaxBands - 1, (int) proc.uiState.getProperty ("selectedBand", 0)));
+    followBands();
+    selectBand (juce::jlimit (0, proc.getNumBands() - 1, (int) proc.uiState.getProperty ("selectedBand", 0)));
     proc.getChains().addListener (this);
 
     header.toFront (false);
@@ -82,6 +84,23 @@ void StSplitEditor::followStoredAnalyzerMode()
     display.setAnalyzerMode (mode);
 }
 
+/** Splits were added or removed (here, by undo, a preset or the host). */
+void StSplitEditor::followBands()
+{
+    const int n = proc.getNumBands();
+    if (n == shownBands) return;
+    shownBands = n;
+    if (auto* browser = PluginBrowser::getOpen(); browser != nullptr && getContent().isParentOf (browser)) browser->close();   // it adds to a band that may be another one now
+    for (int b = 0; b < kMaxBands; ++b)
+    {
+        stackGlass[(size_t) b]->setVisible (b < n);
+        stacks[(size_t) b]->setVisible (b < n);
+        stacks[(size_t) b]->repaint();   // in the band's colour
+    }
+    for (auto& [uid, w] : windows) w->setName (windowTitle (uid));
+    if (bandPanel != nullptr) selectBand (selectedBand);
+}
+
 void StSplitEditor::addPluginTo (int band)
 {
     selectBand (band);
@@ -90,8 +109,9 @@ void StSplitEditor::addPluginTo (int band)
 
 void StSplitEditor::selectBand (int band)
 {
-    band = juce::jlimit (0, kMaxBands - 1, band);
-    const bool changed = bandPanel == nullptr || bandPanel->getBand() != band;
+    followBands();
+    band = juce::jlimit (0, shownBands - 1, band);
+    const bool changed = bandPanel == nullptr || bandPanel->getBand() != band || panelBands != shownBands;   // or it has another colour now
     selectedBand = band;
     proc.uiState.setProperty ("selectedBand", selectedBand, nullptr);
     display.setSelectedBand (selectedBand);
@@ -107,6 +127,7 @@ void StSplitEditor::selectBand (int band)
     }
 
     bandPanel = std::make_unique<BandPanel> (proc, band);
+    panelBands = shownBands;
     bandPanel->setBufferedToImage (true);
     getContent().addAndMakeVisible (*bandPanel);
     header.toFront (false);
@@ -131,10 +152,11 @@ int StSplitEditor::panelY() const
 void StSplitEditor::animate (double dt)
 {
     followStoredAnalyzerMode();   // the host can restore a session while the window is open
+    followBands();
 
     // the racks ride in their band columns (following the split as it glides)
     const bool dragging = isDragAndDropActive();
-    for (int b = 0; b < kMaxBands; ++b)
+    for (int b = 0; b < shownBands; ++b)
     {
         auto& s = *stacks[(size_t) b];
         s.tick (dt);
@@ -175,10 +197,7 @@ void StSplitEditor::openPluginWindow (const juce::String& uid)
     auto* instance = proc.getChains().getInstance (uid);
     if (instance == nullptr) return;
 
-    const int band = proc.getChains().findBand (uid);
-    const auto title = "ST Split  " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) + "  "
-                     + getBandName (band) + "  " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) + "  " + instance->getName();
-    auto window = std::make_unique<PluginWindow> (*instance, title, [this, uid]
+    auto window = std::make_unique<PluginWindow> (*instance, windowTitle (uid), [this, uid]
     {
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<StSplitEditor> (this), uid]
         {
@@ -192,6 +211,22 @@ void StSplitEditor::openPluginWindow (const juce::String& uid)
     window->setTopLeftPosition (origin.x + 40 + offset, origin.y + 60 + offset);
     window->setVisible (true);
     windows[uid] = std::move (window);
+    updateOpenEditors();
+}
+
+/** "ST Split · Mid · Compressor" */
+juce::String StSplitEditor::windowTitle (const juce::String& uid) const
+{
+    const auto dot = "  " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) + "  ";
+    auto& chains = proc.getChains();
+    const auto* instance = chains.getInstance (uid);
+    return "ST Split" + dot + getBandName (chains.findBand (uid), proc.getNumBands()) + dot
+         + (instance != nullptr ? instance->getName() : chains.getDescription (uid).name);
+}
+
+void StSplitEditor::chainsChanged()
+{
+    for (auto& [uid, w] : windows) w->setName (windowTitle (uid));   // it may be in another band now
     updateOpenEditors();
 }
 

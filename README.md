@@ -1,7 +1,7 @@
 # ST Split
 
 Split a track at any frequency and run **your own plug-ins** on each side: a compressor on everything below
-400 Hz, a distortion on everything above it, any Audio Unit or VST3 you own. VST3 and AU for macOS
+400 Hz, a distortion on everything above it, any Audio Unit or VST3 you own. Up to five splits, six bands. VST3 and AU for macOS
 (Apple Silicon + Intel), VST3 for Windows and Linux. Built on [st-shell](https://github.com/davidstokarski/st-shell).
 
 ![ST Split](docs/screenshot.png)
@@ -33,11 +33,14 @@ or copy `ST Split.vst3` to `~/.vst3/`.
 ## Features
 
 - Phase-coherent Linkwitz–Riley split (12 / 24 / 48 dB/oct): with nothing loaded the bands sum back to the input
-  (flat magnitude). Drag the split on the display, wheel to nudge, double-click to reset.
+  (flat magnitude). Drag a split on the display, wheel to nudge, double-click to type, Cmd-click to reset.
+- **Up to 6 bands**: "+ Split" above a band adds a split where you click. The part below it keeps the band's plug-ins, the part
+  above starts with none and the same settings. "Remove split" is in the menu of the split's slope; if both of its bands have
+  plug-ins you choose whose stay. Both are one undo step.
 - Up to 8 plug-ins per band, in series. **Add** from the "Add plug-in" row of either band's rack, by double-clicking a band on the
   display, or from the band's right-click menu. **Click** a plug-in to open its window, **drag** to reorder or to
-  move it to the other band (it keeps running), power icon to bypass, right-click to replace / move / remove.
-- **Latency compensated**: each band's chain latency is lined up with the other band's, so plug-ins with lookahead
+  move it to another band (it keeps running), power icon to bypass, right-click to replace / move / remove.
+- **Latency compensated**: the bands' chain latencies are lined up with each other, so plug-ins with lookahead
   or linear phase don't smear the crossover, and the total is reported to the host. Band and global Mix are
   latency-aligned too (parallel processing without combing).
 - **See what your plug-ins do**: the "Changes" analyser shows the sound going in, in colour what the plug-ins added and as a

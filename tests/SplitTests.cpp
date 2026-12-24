@@ -1,0 +1,485 @@
+// More than one split: the engine with 2..6 bands, adding and removing splits (parameters, plug-ins, undo, sessions), and
+// the display's way of doing it.
+//   StSplitPluginTests --splits
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include <st_shell/testing/st_test_app.h>
+#include <st_shell/testing/st_gestures.h>
+
+using namespace stsplit;
+
+int runSplitTests (const juce::PluginDescription& effect, const juce::PluginDescription& other);
+
+namespace
+{
+int failures = 0;
+void check (bool ok, const juce::String& what)
+{
+    std::cout << (ok ? "  ok   " : "  FAIL ") << what << "\n";
+    if (! ok) ++failures;
+}
+
+constexpr float someSplits[kMaxCrossovers] = { 90.0f, 300.0f, 1100.0f, 3500.0f, 9000.0f };
+
+EngineSettings settingsFor (int numBands)
+{
+    EngineSettings s;
+    s.numBands = numBands;
+    for (int i = 0; i < kMaxCrossovers; ++i) s.crossovers[(size_t) i] = someSplits[i];
+    return s;
+}
+
+/** Delays one band (and says so), and can leave a constant in another one's place. */
+struct DelayedBand : BandProcessor
+{
+    int band = 0, delay = 0;
+    st::dsp::DelayLine line;
+    DelayedBand (int b, int d) : band (b), delay (d) { line.prepare (2, 9600); line.setDelay (d); }
+    int getBandLatency (int b) const noexcept override { return b == band ? delay : 0; }
+    bool processBand (int b, juce::AudioBuffer<float>& buf, int n) noexcept override { if (b == band) line.process (buf, n); return true; }
+};
+
+/** Plays a signal; `before` is called ahead of every block with the position in samples. */
+std::vector<float> play (Engine& e, BandProcessor* chains, int total, int block, const std::function<float (int)>& signal, const std::function<void (int)>& before = {})
+{
+    juce::AudioBuffer<float> buf (2, block);
+    std::vector<float> out;
+    out.reserve ((size_t) total);
+    for (int start = 0; start < total; start += block)
+    {
+        if (before) before (start);
+        for (int i = 0; i < block; ++i)
+            for (int c = 0; c < 2; ++c) buf.setSample (c, i, signal (start + i));
+        e.process (buf, block, chains);
+        for (int i = 0; i < block; ++i) out.push_back (buf.getSample (0, i));
+    }
+    return out;
+}
+
+float noiseAt (int i)   // the same for the same position
+{
+    auto x = (juce::uint32) i * 2654435761u;
+    x ^= x >> 15; x *= 2246822519u; x ^= x >> 13;
+    return 0.5f * ((float) (x & 0xffff) / 32768.0f - 1.0f);
+}
+
+void testEngine()
+{
+    std::cout << "Several splits: engine\n";
+    for (int bands = 2; bands <= kMaxBands; ++bands)
+    {
+        float worst = 0.0f;
+        for (int slope = 0; slope < 3; ++slope)
+        {
+            Engine e;
+            e.prepare (48000.0, 512, 1, 480);
+            auto s = settingsFor (bands);
+            s.slope = (st::dsp::Crossover::Slope) slope;
+            e.setSettings (s);
+            e.reset();
+            constexpr int order = 14, size = 1 << order;
+            const auto ir = play (e, nullptr, size, 512, [] (int i) { return i == 0 ? 1.0f : 0.0f; });
+            juce::dsp::FFT fft (order);
+            std::vector<float> data ((size_t) size * 2, 0.0f);
+            std::copy (ir.begin(), ir.end(), data.begin());
+            fft.performFrequencyOnlyForwardTransform (data.data());
+            for (int k = 1; k < size / 2; ++k) worst = juce::jmax (worst, std::abs (juce::Decibels::gainToDecibels (data[(size_t) k], -200.0f)));
+        }
+        check (worst < 0.05f, juce::String (bands) + " bands sum flat at every slope (max dev " + juce::String (worst, 4) + " dB)");
+
+        float err = 0.0f;
+        for (int delayed = 0; delayed < bands; ++delayed)
+        {
+            auto s = settingsFor (bands);
+            for (auto& b : s.bands) b.mix = 0.5f;
+            Engine ref, test;
+            for (auto* e : { &ref, &test }) { e->prepare (48000.0, 256, 2, 4800); e->setSettings (s); e->reset(); }
+            DelayedBand chains (delayed, 137);
+            const auto a = play (ref, nullptr, 9600, 256, noiseAt), b = play (test, &chains, 9600, 256, noiseAt);
+            for (size_t i = 137; i < b.size(); ++i) err = juce::jmax (err, std::abs (b[i] - a[i - 137]));
+        }
+        check (err < 1.0e-4f, juce::String (bands) + " bands: a latency in any of them leaves all aligned, partial mix too (max err " + juce::String (err, 7) + ")");
+    }
+
+    // Another number of bands while a low tone plays: no step in the output that the tone doesn't have itself.
+    const auto tone = [] (int i) { return 0.5f * std::sin ((float) i * juce::MathConstants<float>::twoPi * 60.0f / 48000.0f); };
+    const float steepest = 0.5f * juce::MathConstants<float>::twoPi * 60.0f / 48000.0f;
+    for (int block : { 64, 100, 512 })
+    {
+        Engine e;
+        e.prepare (48000.0, block, 2, 4800);
+        e.setSettings (settingsFor (2));
+        e.reset();
+        const auto out = play (e, nullptr, block * (48000 / block), block, tone, [&] (int at)
+        {
+            const int step = at / (block * juce::jmax (1, 6000 / block));
+            static constexpr int counts[] = { 2, 3, 6, 5, 2, 4, 4, 3, 2 };
+            e.setSettings (settingsFor (counts[juce::jmin (step, 8)]));
+        });
+        float jump = 0.0f, late = 0.0f;
+        for (size_t i = 1; i < out.size(); ++i) jump = juce::jmax (jump, std::abs (out[i] - out[i - 1]));
+        for (size_t i = out.size() - 1600; i < out.size(); ++i) late = juce::jmax (late, std::abs (out[i]));
+        // the fades (5 ms) themselves are as steep as 0.5 / 240 per sample
+        check (jump < steepest + 0.5f / 240.0f + 1.0e-3f, "blocks of " + juce::String (block) + ": no clicks when bands come and go (largest step " + juce::String (jump, 5) + ")");
+        check (std::abs (late - 0.5f) < 0.01f, "... and the tone is back in full (" + juce::String (late, 3) + ")");
+    }
+
+    // A band that comes back into use has nothing of what it played earlier.
+    {
+        Engine e;
+        e.prepare (48000.0, 256, 2, 4800);
+        e.setSettings (settingsFor (3));
+        e.reset();
+        DelayedBand chains (0, 4000);   // the others wait for it in their delay lines
+        play (e, &chains, 25600, 256, noiseAt);
+        e.setSettings (settingsFor (2));
+        play (e, &chains, 25600, 256, [] (int) { return 0.0f; });
+        e.setSettings (settingsFor (3));
+        const auto out = play (e, &chains, 25600, 256, [] (int) { return 0.0f; });
+        float peak = 0.0f;
+        for (auto v : out) peak = juce::jmax (peak, std::abs (v));
+        check (peak < 1.0e-5f, "a band that comes back doesn't play old sound (" + juce::String (peak, 7) + ")");
+    }
+}
+
+//==============================================================================
+juce::String splitsOf (StSplitProcessor& p)
+{
+    juce::StringArray a;
+    for (int i = 0; i < p.getNumSplits(); ++i) a.add (juce::String (juce::roundToInt (p.getCrossover (i))));
+    return a.joinIntoString (" ");
+}
+
+/** The slots' uids per band: "ab|c||". */
+juce::String chainsOf (StSplitProcessor& p, const juce::StringArray& uids)
+{
+    juce::StringArray a;
+    for (int b = 0; b < p.getNumBands(); ++b)
+    {
+        juce::String s;
+        for (auto& slot : p.getChains().getSlots (b)) s << juce::String::charToString ((juce::juce_wchar) ('a' + uids.indexOf (slot.uid)));
+        a.add (s);
+    }
+    return a.joinIntoString ("|");
+}
+
+void setBand (StSplitProcessor& p, int band, const char* suffix, float plain)
+{
+    auto& q = p.bandParam (band, suffix);
+    q.setValueNotifyingHost (q.convertTo0to1 (plain));
+}
+float bandValue (StSplitProcessor& p, int band, const char* suffix) { auto& q = p.bandParam (band, suffix); return q.convertFrom0to1 (q.getValue()); }
+
+void undo (StSplitProcessor& p) { p.undoLastStep(); p.getChains().handlePendingChanges(); st::pumpMessages (0.02); }
+void redo (StSplitProcessor& p) { p.undoManager.redo(); p.getChains().handlePendingChanges(); st::pumpMessages (0.02); }
+
+float playNoise (StSplitProcessor& p, int blocks)
+{
+    juce::AudioBuffer<float> buf (2, 512);
+    juce::MidiBuffer midi;
+    float peak = 0.0f;
+    for (int k = 0; k < blocks; ++k)
+    {
+        for (int i = 0; i < 512; ++i) for (int c = 0; c < 2; ++c) buf.setSample (c, i, noiseAt (k * 512 + i));
+        p.processBlock (buf, midi);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < 512; ++i) { const float v = buf.getSample (c, i); peak = std::isfinite (v) ? juce::jmax (peak, std::abs (v)) : 1.0e9f; }
+    }
+    return peak;
+}
+
+void testProcessor (const juce::PluginDescription& effect, const juce::PluginDescription& other)
+{
+    std::cout << "Several splits: parameters and plug-ins\n";
+    StSplitProcessor p;
+    auto& chains = p.getChains();
+    p.setPlayConfigDetails (2, 2, 48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    check (p.getNumBands() == 2 && splitsOf (p) == "400", "a new instance has one split at 400 Hz");
+
+    juce::StringArray uids;
+    uids.add (chains.addPlugin (0, 0, effect));
+    uids.add (chains.addPlugin (1, 0, other));
+    uids.add (chains.addPlugin (1, 1, effect));
+    setBand (p, 0, "level", -3.0f);
+    setBand (p, 1, "level", 4.0f);
+    setBand (p, 1, "mix", 60.0f);
+    auto* instance = chains.getInstance (uids[1]);
+    auto* prm = instance->getParameters()[0];
+    prm->setValue (0.37f);
+    check (chainsOf (p, uids) == "a|bc", "plug-ins in both bands");
+
+    // ---- divide the top band: the part below keeps the plug-ins
+    check (p.addSplit (3000.0f) == 2 && p.getNumBands() == 3 && splitsOf (p) == "400 3000", "a split at 3 kHz divides the high band (" + splitsOf (p) + ")");
+    check (chainsOf (p, uids) == "a|bc|", "its plug-ins stay below the new split, the new band has none (" + chainsOf (p, uids) + ")");
+    check (std::abs (bandValue (p, 2, "level") - 4.0f) < 0.01f && std::abs (bandValue (p, 2, "mix") - 60.0f) < 0.01f, "the new band has the settings of the one it comes from");
+    check (p.bandParam (1, "level").getName (64) == "Mid Level" && p.bandParam (2, "level").getName (64) == "High Level" && p.bandParam (3, "level").getName (64) == "Band 4 Level",
+           "the host's parameter names follow");
+
+    // ---- divide the bottom band: everything above moves up and keeps running
+    check (p.addSplit (100.0f) == 1 && splitsOf (p) == "100 400 3000", "a split at 100 Hz divides the low band (" + splitsOf (p) + ")");
+    check (chainsOf (p, uids) == "a||bc|" && chains.getInstance (uids[1]) == instance, "the chains above move up, the same instances keep running (" + chainsOf (p, uids) + ")");
+    check (std::abs (bandValue (p, 0, "level") + 3.0f) < 0.01f && std::abs (bandValue (p, 1, "level") + 3.0f) < 0.01f && std::abs (bandValue (p, 2, "level") - 4.0f) < 0.01f
+               && std::abs (bandValue (p, 2, "mix") - 60.0f) < 0.01f, "... with their bands' settings");
+    const float peak = playNoise (p, 20);
+    check (peak > 0.01f && peak < 16.0f, "four bands with hosted plug-ins process (peak " + juce::String (peak, 3) + ")");
+    check (p.getLatencySamples() == chains.getTotalLatency(), "latency reported");
+
+    // ---- undo and redo, one step each
+    undo (p);
+    check (splitsOf (p) == "400 3000" && chainsOf (p, uids) == "a|bc|" && std::abs (bandValue (p, 1, "level") - 4.0f) < 0.01f, "one undo takes the last split back (" + splitsOf (p) + ", " + chainsOf (p, uids) + ")");
+    undo (p);
+    check (splitsOf (p) == "400" && chainsOf (p, uids) == "a|bc" && chains.getInstance (uids[1]) == instance, "another one the first (" + splitsOf (p) + ", " + chainsOf (p, uids) + ")");
+    check (p.bandParam (1, "level").getName (64) == "High Level", "... and the names are back");
+    redo (p);
+    redo (p);
+    check (splitsOf (p) == "100 400 3000" && chainsOf (p, uids) == "a||bc|" && chains.getInstance (uids[1]) == instance, "redo both (" + splitsOf (p) + ", " + chainsOf (p, uids) + ")");
+
+    // ---- a session with four bands
+    {
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        StSplitProcessor q;
+        q.setPlayConfigDetails (2, 2, 48000.0, 512);
+        q.prepareToPlay (48000.0, 512);
+        q.setStateInformation (state.getData(), (int) state.getSize());
+        q.getChains().handlePendingChanges();
+        st::pumpMessages (0.02);
+        auto* there = q.getChains().getInstance (uids[1]);
+        check (splitsOf (q) == "100 400 3000" && chainsOf (q, uids) == "a||bc|" && there != nullptr && std::abs (there->getParameters()[0]->getValue() - 0.37f) < 1.0e-3f,
+               "a session keeps splits, chains and plug-in settings (" + splitsOf (q) + ", " + chainsOf (q, uids) + ")");
+        check (q.bandParam (3, "mix").getName (64) == "High Mix", "... and names");
+        q.presets.loadPreset (0);
+        q.getChains().handlePendingChanges();
+        check (q.getNumBands() == 2 && splitsOf (q) == "400" && chainsOf (q, uids) == "|", "Init goes back to one split");
+    }
+
+    // ---- A/B: B with one split less
+    p.ab.select (1);
+    chains.handlePendingChanges();
+    p.removeSplit (0, 0);
+    check (splitsOf (p) == "400 3000" && chainsOf (p, uids) == "a|bc|", "B: one split less");
+    p.ab.select (0);
+    chains.handlePendingChanges();
+    check (splitsOf (p) == "100 400 3000" && chainsOf (p, uids) == "a||bc|", "A has all of them");
+
+    // ---- remove: the band that is kept takes over the range of the other
+    p.removeSplit (1, 2);
+    check (splitsOf (p) == "100 3000" && chainsOf (p, uids) == "a|bc|" && std::abs (bandValue (p, 1, "level") - 4.0f) < 0.01f, "remove a split, keep the band above it (" + splitsOf (p) + ", " + chainsOf (p, uids) + ")");
+    check (std::abs (p.bandParam (3, "level").getValue() - p.bandParam (3, "level").getDefaultValue()) < 1.0e-6f, "what is no longer in use is at its defaults");
+    const int before = chains.getNumSlots (1);
+    p.removeSplit (0, 0);
+    check (before == 2 && splitsOf (p) == "3000" && chainsOf (p, uids) == "a|" && chains.getInstance (uids[1]) == nullptr, "remove a split, keep the band below: the other goes with its plug-ins (" + chainsOf (p, uids) + ")");
+    p.removeSplit (0, 0);
+    check (p.getNumBands() == 2, "the last split stays");
+    undo (p);
+    auto* back = chains.getInstance (uids[1]);
+    check (splitsOf (p) == "100 3000" && chainsOf (p, uids) == "a|bc|" && back != nullptr && std::abs (back->getParameters()[0]->getValue() - 0.37f) < 1.0e-3f,
+           "undo brings the band back, with its plug-ins and their settings");
+
+    // ---- limits
+    while (p.addSplit (p.getNewSplitRange (p.getNumBands() - 1).getStart() * 1.6f) > 0) {}
+    check (p.getNumBands() == kMaxBands && p.addSplit (50.0f) == -1, "up to " + juce::String (kMaxBands) + " bands (" + splitsOf (p) + ")");
+    p.removeSplit (4, 4);
+    p.setCrossover (1, 104.0f, true);
+    check (std::abs (p.getCrossover (1) - 118.0f) < 0.5f && p.getNewSplitRange (1).isEmpty() && p.addSplit (110.0f) == -1, "splits keep a distance, and there is no room for one between two that close");
+    check (p.addSplit (5.0f) == 1 && std::abs (p.getCrossover (0) - 25.0f) < 0.1f, "a split outside the range goes to its end (" + splitsOf (p) + ")");
+
+    // ---- the count set by a host: what is not in use is kept
+    {
+        StSplitProcessor q;
+        auto& n = q.param (ids::numBands);
+        check (! n.isAutomatable(), "the number of bands is nothing to automate");
+        n.setValueNotifyingHost (n.convertTo0to1 (3.0f));
+        st::pumpMessages (0.03);
+        const auto uid = q.getChains().addPlugin (2, 0, effect);
+        check (uid.isNotEmpty() && q.getChains().getInstance (uid) != nullptr, "three bands set by the host");
+        n.setValueNotifyingHost (n.convertTo0to1 (2.0f));
+        st::pumpMessages (0.03);
+        check (q.getChains().getInstance (uid) == nullptr && ! q.getChains().canAdd (2), "back to two: the third band's plug-in doesn't run");
+        n.setValueNotifyingHost (n.convertTo0to1 (3.0f));
+        st::pumpMessages (0.03);
+        check (q.getChains().getInstance (uid) != nullptr, "... and is there again with three");
+        auto& x1 = q.param (ids::crossover (0));
+        x1.setValueNotifyingHost (x1.convertTo0to1 (5000.0f));   // above split 2, which is at 1.5 kHz
+        check (q.getCrossover (1) > q.getCrossover (0), "splits stay in order whatever a host sets");
+    }
+
+    // ---- adding and removing while audio runs on another thread
+    {
+        std::atomic<bool> stop { false };
+        std::atomic<int> played { 0 };
+        std::atomic<float> loudest { 0.0f };
+        std::thread audio ([&] { while (! stop) { loudest = juce::jmax (loudest.load(), playNoise (p, 4)); ++played; } });
+        for (int i = 0; i < 60; ++i)
+        {
+            if (p.getNumBands() < 5) p.addSplit (i % 2 == 0 ? 60.0f * (float) (1 + i % 7) : 1000.0f * (float) (1 + i % 9));
+            else p.removeSplit (i % p.getNumSplits(), i % p.getNumSplits() + (i % 3 == 0 ? 1 : 0));
+            if (i % 5 == 4) undo (p);
+            juce::Thread::sleep (2);
+        }
+        stop = true;
+        audio.join();
+        check (played > 0 && loudest < 16.0f, "60 edits while audio runs (" + juce::String (played.load()) + " passes, peak " + juce::String (loudest.load(), 2) + ")");
+    }
+}
+
+/** Some hosts restore sessions on a thread of their own, while audio runs. Here every session has another number of bands. */
+void testRestoring (const juce::PluginDescription& effect, const juce::PluginDescription& other)
+{
+    std::cout << "Several splits: sessions restored on another thread\n";
+    StSplitProcessor p;
+    p.setPlayConfigDetails (2, 2, 48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    auto& chains = p.getChains();
+    juce::MemoryBlock sessions[3];
+    juce::String splits[3], counts[3];
+    auto describe = [&] { juce::StringArray a; for (int b = 0; b < p.getNumBands(); ++b) a.add (juce::String (chains.getNumSlots (b))); return a.joinIntoString (" "); };
+    chains.addPlugin (0, 0, effect);
+    chains.addPlugin (1, 0, other);
+    for (int i = 0; i < 3; ++i)   // 2, 4 and 6 bands
+    {
+        if (i > 0) { p.addSplit (100.0f * (float) i); p.addSplit (4000.0f * (float) i); chains.addPlugin (p.getNumBands() - 1, 0, effect); }
+        p.getStateInformation (sessions[i]);
+        splits[i] = splitsOf (p);
+        counts[i] = describe();
+    }
+
+    std::atomic<bool> stop { false };
+    std::atomic<float> loudest { 0.0f };
+    std::atomic<int> restores { 0 }, seen { 0 };
+    std::thread audio ([&] { while (! stop) loudest = juce::jmax (loudest.load(), playNoise (p, 4)); });
+    std::thread host ([&]
+    {
+        for (int i = 0; ! stop; ++i)
+        {
+            while (restores > seen + 2 && ! stop) std::this_thread::yield();   // the message thread keeps up
+            p.setStateInformation (sessions[i % 3].getData(), (int) sessions[i % 3].getSize());
+            ++restores;
+        }
+    });
+    const auto end = juce::Time::getMillisecondCounterHiRes() + 1500.0;
+    while (juce::Time::getMillisecondCounterHiRes() < end) { const int n = restores; st::pumpMessages (0.005); seen = n; }
+    stop = true;
+    host.join();
+    audio.join();
+    check (restores > 10 && loudest < 16.0f, juce::String (restores.load()) + " sessions with 2, 4 and 6 bands while audio runs (peak " + juce::String (loudest.load(), 2) + ")");
+
+    bool same = true;
+    for (int i : { 1, 0, 2, 1 })
+    {
+        std::thread ([&] { p.setStateInformation (sessions[i].getData(), (int) sessions[i].getSize()); }).join();
+        for (int k = 0; k < 100 && (splitsOf (p) != splits[i] || describe() != counts[i]); ++k) st::pumpMessages (0.01);
+        same &= splitsOf (p) == splits[i] && describe() == counts[i];
+    }
+    check (same, "... and what is there in the end is the last one (" + splitsOf (p) + ", " + describe() + ")");
+}
+
+//==============================================================================
+void testDisplay (const juce::PluginDescription& effect)
+{
+    std::cout << "Several splits: display\n";
+    StSplitProcessor p;
+    p.setPlayConfigDetails (2, 2, 48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> owner (p.createEditor());
+    owner->setSize (StSplitEditor::designWidth, StSplitEditor::designHeight);
+    owner->setVisible (true);
+    auto& e = dynamic_cast<StSplitEditor&> (*owner);
+    auto& d = e.getDisplay();
+    auto& chains = p.getChains();
+    auto xFor = [&d] (float hz) { return (float) d.getWidth() * std::log (hz / 20.0f) / std::log (1000.0f); };
+    constexpr float stripY = SplitDisplay::headerY + 34.0f;
+    auto press = [&d] (juce::Point<float> at) { d.mouseMove (st::testing::mouseEvent (d, at)); st::testing::click (d, at); };
+    e.settle();
+
+    // the click in the strip, at the frequency under the pointer
+    press ({ xFor (2000.0f), stripY });
+    e.settle();
+    check (p.getNumBands() == 3 && std::abs (p.getCrossover (1) / 2000.0f - 1.0f) < 0.02f, "a click in the strip adds a split there (" + splitsOf (p) + ")");
+    check (e.getSelectedBand() == 2 && e.getStack (2).isVisible() && ! e.getStack (3).isVisible(), "the new band is selected and has its rack");
+    // a double-click there adds one and does nothing else
+    const auto at = juce::Point<float> (xFor (100.0f), stripY);
+    d.mouseMove (st::testing::mouseEvent (d, at));
+    st::testing::doubleClick (d, at);
+    e.settle();
+    check (p.getNumBands() == 4 && std::abs (p.getCrossover (0) / 100.0f - 1.0f) < 0.02f, "a double-click adds only one (" + splitsOf (p) + ")");
+    // the band's open area doesn't add splits
+    st::testing::click (d, { xFor (200.0f), 260.0f });
+    check (p.getNumBands() == 4 && e.getSelectedBand() == 1, "a click further down only selects the band");
+
+    // both splits of a band in the middle move with its handle, and stay as far apart
+    {
+        const float a = p.getCrossover (1), b = p.getCrossover (2);
+        const float y = SplitDisplay::handleBottom + (SplitDisplay::handleTop - SplitDisplay::handleBottom) * 0.5f;   // 0 dB
+        const auto from = juce::Point<float> (d.getBandXRange (2).getStart() + d.getBandXRange (2).getLength() * 0.5f, y);
+        auto drag = [&] (float dx) { d.mouseDrag (st::testing::mouseEvent (d, from + juce::Point<float> (dx, 0.0f))); };
+        d.mouseDown (st::testing::mouseEvent (d, from));
+        drag (10.0f);
+        drag (80.0f);
+        const float a2 = p.getCrossover (1), b2 = p.getCrossover (2);
+        drag (900.0f);
+        const float b3 = p.getCrossover (2), a3 = p.getCrossover (1);
+        d.mouseUp (st::testing::mouseEvent (d, from + juce::Point<float> (900.0f, 0.0f)));
+        check (a2 > a * 1.5f && std::abs ((b2 / a2) / (b / a) - 1.0f) < 0.01f, "a middle band moves as a whole");
+        check (std::abs (b3 - 20000.0f) < 1.0f && std::abs ((b3 / a3) / (b / a) - 1.0f) < 0.01f, "... as far as there is room, without getting narrower");
+        undo (p);
+        e.settle();
+        check (std::abs (p.getCrossover (1) / a - 1.0f) < 0.01f && std::abs (p.getCrossover (2) / b - 1.0f) < 0.01f, "one undo puts both back (" + splitsOf (p) + ")");
+    }
+
+    // which band stays
+    chains.addPlugin (1, 0, effect);
+    check (d.bandToKeep (0) == 1 && d.bandToKeep (1) == 1 && d.bandToKeep (2) == 2, "removing a split keeps the band that has plug-ins");
+    chains.addPlugin (2, 0, effect);
+    check (d.bandToKeep (1) == -1, "... and asks when both have some");
+    d.removeSplit (1, 1);
+    e.settle();
+    check (p.getNumBands() == 3 && e.getSelectedBand() == 1 && chains.getNumSlots (1) == 1 && ! e.getStack (3).isVisible(), "the joined band is selected");
+
+    // undo with the window open, the selected band gone
+    d.addSplit (6000.0f);
+    e.settle();
+    check (e.getSelectedBand() == 3, "the top band is selected");
+    undo (p);
+    e.settle();
+    check (p.getNumBands() == 3 && e.getSelectedBand() == 2 && ! e.getStack (3).isVisible(), "undo: the selection moves to a band that is there");
+
+    // as close together as they go: racks and handles stay apart and inside the window
+    auto apart = [&] (const juce::String& what)
+    {
+        e.settle();
+        bool ok = true;
+        for (int b = 0; b < p.getNumBands(); ++b)
+        {
+            const auto r = d.getStackArea (b, 60);
+            ok &= r.getX() >= 0 && r.getRight() <= d.getWidth() && r.getWidth() >= 130;
+            if (b > 0) ok &= r.getX() >= d.getStackArea (b - 1, 60).getRight();
+        }
+        check (ok, what + ": racks side by side, inside the window (" + splitsOf (p) + ")");
+    };
+    while (p.getNumBands() < kMaxBands)
+    {
+        int widest = 0;
+        for (int b = 0; b < p.getNumBands(); ++b) if (d.getBandXRange (b).getLength() > d.getBandXRange (widest).getLength()) widest = b;
+        d.addSplit (20.0f * std::pow (1000.0f, (d.getBandXRange (widest).getStart() + 0.5f * d.getBandXRange (widest).getLength()) / (float) d.getWidth()));
+        e.settle();
+    }
+    apart ("six bands");
+    for (int i = 0; i < p.getNumSplits(); ++i) p.setCrossover (i, 20.0f, true);
+    apart ("all splits at the bottom");
+    for (int i = p.getNumSplits(); --i >= 0;) p.setCrossover (i, 20000.0f, true);
+    apart ("all splits at the top");
+    press ({ xFor (3000.0f), stripY });
+    check (p.getNumBands() == kMaxBands, "no seventh band");
+}
+}
+
+int runSplitTests (const juce::PluginDescription& effect, const juce::PluginDescription& other)
+{
+    failures = 0;
+    testEngine();
+    testProcessor (effect, other);
+    testRestoring (effect, other);
+    testDisplay (effect);
+    return failures;
+}

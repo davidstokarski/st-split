@@ -31,6 +31,7 @@ public:
     /** Runs the animations to their end (tests, where no display clock ticks). */
     void settle() { for (int i = 0; i < 90; ++i) display.frame (1.0 / 60.0); }
     stsplit::InsertStack& getStack (int band) noexcept { return *stacks[(size_t) band]; }
+    stsplit::SplitDisplay& getDisplay() noexcept { return display; }
 
     juce::Component& getGlassScene() override { return display.getScene(); }
     void paintGlassBackdrop (juce::Graphics&, juce::Rectangle<int> area) override;
@@ -46,6 +47,7 @@ private:
     stsplit::FooterBar footer;
     std::map<juce::String, std::unique_ptr<stsplit::PluginWindow>> windows;
     int selectedBand = 0;
+    int shownBands = 0, panelBands = 0;   // how many bands the racks and names, and the panel, were made for
     juce::Image backdrop;
     float backdropScale = 0.0f;
 
@@ -54,10 +56,12 @@ private:
     void animate (double dt);
     void drawBackdrop (juce::Graphics&);
     void followStoredAnalyzerMode();
+    void followBands();
+    juce::String windowTitle (const juce::String& uid) const;
     float targetPanelX() const;
     int panelY() const;
     void addPluginTo (int band);
     void updateOpenEditors();
     void slotRemoved (const juce::String& uid) override { closePluginWindow (uid); }
-    void chainsChanged() override { updateOpenEditors(); }
+    void chainsChanged() override;
 };

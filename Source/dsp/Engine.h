@@ -20,6 +20,7 @@ struct BandProcessor
 
 struct EngineSettings
 {
+    int numBands = kMinBands;   // the bands in use, from the bottom; `crossovers` and `bands` beyond them are ignored
     st::dsp::Crossover::Slope slope = st::dsp::Crossover::Slope::db24;
     std::array<float, kMaxCrossovers> crossovers {};
     float inputGainDb = 0.0f, outputGainDb = 0.0f, mix = 1.0f;
@@ -43,6 +44,9 @@ struct EngineSettings
     Latency: every band is delayed to the slowest chain (L = max band latency, bypassed bands included so toggling
     bypass doesn't change the latency reported to the host). Within a band the dry signal is delayed by the chain's
     own latency before mixing, so partial mix never combs.
+
+    Another number of bands is another crossover network: the output dips for a few milliseconds around the switch, so that
+    adding or removing a split never clicks. Everything else changes smoothly.
 
     Chain taps (optional, for the "Changes" analyser): what goes into the chains and what comes out of them, summed over
     the bands as mono. Both arrive with the engine's latency, so they line up with each other sample by sample.
@@ -79,11 +83,19 @@ public:
 
 private:
     void applySettings() noexcept;
+    void snapBands() noexcept;
+    void switchBands() noexcept;
+    void render (juce::AudioBuffer<float>& io, int start, int numSamples, BandProcessor* chains, bool tapChains) noexcept;
     void applyGain (st::dsp::LinearSmoother&, juce::AudioBuffer<float>&, int channels, int numSamples) noexcept;
 
     double sr = 48000.0;
     int maxBlock = 0, numCh = 2, maxLatency = 0, latency = 0;
     EngineSettings settings;
+
+    // Changing the number of bands: fade out, switch to `next`, fade in.
+    EngineSettings next;
+    bool changing = false, ran = false;     // ran: something was played since reset(), so there is something to fade
+    int fadeLength = 1, fadePosition = 1;   // the output's gain is position / length
 
     st::dsp::Crossover crossover;
     juce::AudioBuffer<float> input;
@@ -91,6 +103,7 @@ private:
     std::array<juce::AudioBuffer<float>, st::dsp::Crossover::kMaxBands> bandBuffers;   // crossover writes all of them
     std::array<juce::AudioBuffer<float>, kMaxBands> dryBuffers;
     std::array<st::dsp::DelayLine, kMaxBands> dryDelay, alignDelay;
+    std::array<int, kMaxBands> age {};   // samples the band's delay lines hold since it came into use; what is older is not its own
 
     st::dsp::LinearSmoother inGain, outGain;
     std::array<st::dsp::LinearSmoother, kMaxBands> level, wetMix, audible;
@@ -105,7 +118,7 @@ private:
         void prepare (int maxDelay, int maxBlockSize);
         void clear() noexcept;
         float* at (int delay, int numSamples) noexcept;   // where to add a band that arrives `delay` samples from now
-        void finish (int numSamples) noexcept;            // moves the next numSamples to `out`
+        void finish (int start, int numSamples) noexcept; // moves the next numSamples to `out`, from `start` on
     };
     Tap tapIn, tapOut;
     bool tapped = false;

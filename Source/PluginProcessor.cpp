@@ -7,6 +7,9 @@ using namespace stsplit;
 namespace
 {
     constexpr double kMaxLatencySeconds = 2.0;   // longest chain latency the band alignment can absorb
+    constexpr float kMinRatio = 1.18f;           // between neighbouring splits (about a quarter of an octave)
+    constexpr float kLowestSplit = 20.0f, kHighestSplit = 20000.0f;
+    constexpr float kLowestNewSplit = 25.0f, kHighestNewSplit = 18000.0f;   // a new band has something in it
 }
 
 StSplitProcessor::StSplitProcessor()
@@ -28,6 +31,8 @@ StSplitProcessor::StSplitProcessor()
     outGain.bind (apvts, ids::outputGain);
     mix.bind (apvts, ids::mix);
     slope.bind (apvts, ids::slope);
+    numBands.bind (apvts, ids::numBands);
+    apvts.addParameterListener (ids::numBands, this);
     for (int i = 0; i < kMaxCrossovers; ++i)
         crossovers[(size_t) i].bind (apvts, ids::crossover (i));
     for (int b = 0; b < kMaxBands; ++b)
@@ -57,6 +62,7 @@ StSplitProcessor::StSplitProcessor()
 StSplitProcessor::~StSplitProcessor()
 {
     unregisterInstance();   // first: views of this instance (elsewhere) still use its members
+    apvts.removeParameterListener (ids::numBands, this);
     cancelPendingUpdate();
 }
 
@@ -92,23 +98,33 @@ void StSplitProcessor::setNonRealtime (bool b) noexcept
 
 void StSplitProcessor::handleAsyncUpdate()
 {
+    if (announcedBands != getNumBands()) bandsChanged();
     setLatencySamples (juce::jmin (chains.getTotalLatency(), engine.getMaxLatencySamples()));
+}
+
+/** Whoever changed the number of bands: the chains in use, and the names the host shows for the bands' parameters. */
+void StSplitProcessor::bandsChanged()
+{
+    announcedBands = getNumBands();
+    chains.numBandsChanged();
+    updateHostDisplay (ChangeDetails().withParameterInfoChanged (true));
 }
 
 void StSplitProcessor::updateEngineSettings() noexcept
 {
     EngineSettings s;
+    s.numBands = getNumBands();
     s.slope = (st::dsp::Crossover::Slope) juce::jlimit (0, 2, slope.getInt());
-    for (int i = 0; i < kMaxCrossovers; ++i)
-        s.crossovers[(size_t) i] = crossovers[(size_t) i].get();
+    for (int i = 0; i < s.numBands - 1; ++i)
+        s.crossovers[(size_t) i] = getCrossover (i);
     s.inputGainDb = inGain.get();
     s.outputGainDb = outGain.get();
     s.mix = mix.get() * 0.01f;
 
     bool anySolo = false;
-    for (auto& r : bandRefs) anySolo |= r.solo.getBool();
+    for (int b = 0; b < s.numBands; ++b) anySolo |= bandRefs[(size_t) b].solo.getBool();
 
-    for (int b = 0; b < kMaxBands; ++b)
+    for (int b = 0; b < s.numBands; ++b)
     {
         const auto& r = bandRefs[(size_t) b];
         auto& band = s.bands[(size_t) b];
@@ -146,13 +162,13 @@ void StSplitProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     inputMeter.push (buffer, total);
     preAnalyzer.push (buffer, total);
 
-    updateEngineSettings();
     const int channels = juce::jmin (2, numOut);
     const int maxBlock = engine.getMaxBlockSize();
     const bool tapChains = chainInAnalyzer.isActive() || chainOutAnalyzer.isActive();
 
     // One scope per host block: the chain snapshot can't change underneath us.
     ChainHost::AudioScope scope (chains, getPlayHead());
+    if (scope.canTakeSettings()) updateEngineSettings();
     for (int start = 0; start < total; start += maxBlock)
     {
         const int n = juce::jmin (maxBlock, total - start);
@@ -182,18 +198,130 @@ void StSplitProcessor::getStateInformation (juce::MemoryBlock& dest)
     ProcessorBase::getStateInformation (dest);
 }
 
+//==============================================================================
+float StSplitProcessor::getCrossover (int index) const noexcept
+{
+    float hz = crossovers[0].get();
+    for (int i = 1; i <= index; ++i)
+        hz = juce::jmax (crossovers[(size_t) i].get(), hz * st::dsp::Crossover::kMinNeighbourRatio);
+    return hz;
+}
+
+juce::Array<float> StSplitProcessor::getCrossovers() const
+{
+    juce::Array<float> hzs;
+    for (int i = 0; i < getNumSplits(); ++i) hzs.add (getCrossover (i));
+    return hzs;
+}
+
+juce::Range<float> StSplitProcessor::getCrossoverRange (int index) const noexcept
+{
+    const float lo = index > 0 ? getCrossover (index - 1) * kMinRatio : kLowestSplit;
+    const float hi = index < getNumSplits() - 1 ? getCrossover (index + 1) / kMinRatio : kHighestSplit;
+    return { lo, juce::jmax (lo, hi) };
+}
+
 void StSplitProcessor::setCrossover (int index, float hz, bool asGesture)
 {
-    if (! juce::isPositiveAndBelow (index, kMaxCrossovers)) return;
-    constexpr float minRatio = 1.18f;
-    const float lo = index > 0 ? getCrossover (index - 1) * minRatio : 20.0f;
-    const float hi = index < kMaxCrossovers - 1 ? getCrossover (index + 1) / minRatio : 20000.0f;
-    hz = juce::jlimit (lo, juce::jmax (lo, hi), hz);
+    if (! juce::isPositiveAndBelow (index, getNumSplits())) return;
+    hz = getCrossoverRange (index).clipValue (hz);
 
     auto& p = param (ids::crossover (index));
     if (asGesture) p.beginChangeGesture();
     p.setValueNotifyingHost (p.convertTo0to1 (hz));
     if (asGesture) p.endChangeGesture();
+}
+
+juce::String StSplitProcessor::getBandRangeText (int band) const
+{
+    using st::params::formatHz;
+    if (band <= 0) return "below " + formatHz (getCrossover (0));
+    if (band >= getNumBands() - 1) return "above " + formatHz (getCrossover (getNumSplits() - 1));
+    return formatHz (getCrossover (band - 1)) + " - " + formatHz (getCrossover (band));
+}
+
+int StSplitProcessor::getBandAt (float hz) const noexcept
+{
+    int band = 0;
+    while (band < getNumSplits() && hz >= getCrossover (band)) ++band;
+    return band;
+}
+
+juce::Range<float> StSplitProcessor::getNewSplitRange (int band) const noexcept
+{
+    const int n = getNumBands();
+    if (n >= kMaxBands || ! juce::isPositiveAndBelow (band, n)) return {};
+    const float lo = band > 0 ? juce::jmax (kLowestNewSplit, getCrossover (band - 1) * kMinRatio) : kLowestNewSplit;
+    const float hi = band < n - 1 ? juce::jmin (kHighestNewSplit, getCrossover (band) / kMinRatio) : kHighestNewSplit;
+    return lo < hi ? juce::Range<float> (lo, hi) : juce::Range<float>();
+}
+
+void StSplitProcessor::setPlain (const juce::String& id, float plain)
+{
+    auto& p = param (id);
+    p.beginChangeGesture();
+    p.setValueNotifyingHost (p.convertTo0to1 (plain));
+    p.endChangeGesture();
+}
+
+void StSplitProcessor::copyBandSettings (int from, int to)
+{
+    for (auto& suffix : ids::bandSuffixes)
+    {
+        auto& p = bandParam (to, suffix);
+        p.beginChangeGesture();
+        p.setValueNotifyingHost (bandParam (from, suffix).getValue());
+        p.endChangeGesture();
+    }
+}
+
+int StSplitProcessor::addSplit (float hz)
+{
+    const int n = getNumBands(), band = getBandAt (hz), added = band + 1;
+    const auto range = getNewSplitRange (band);
+    if (range.isEmpty()) return -1;
+
+    undoManager.takeValues();   // what changed until now belongs to the step before
+    undoManager.beginNewTransaction ("Add split");
+    chains.insertBand (added);
+
+    auto hzs = getCrossovers();
+    hzs.insert (band, range.clipValue (hz));
+    for (int b = n; b > band; --b) copyBandSettings (b - 1, b);
+    for (int i = band; i < hzs.size(); ++i) setPlain (ids::crossover (i), hzs[i]);
+    setPlain (ids::numBands, (float) (n + 1));
+
+    undoManager.takeValues();
+    chains.finishInsertBand();
+    handleUpdateNowIfNeeded();
+    return added;
+}
+
+void StSplitProcessor::removeSplit (int split, int keepBand)
+{
+    const int n = getNumBands();
+    if (n <= kMinBands || ! juce::isPositiveAndBelow (split, n - 1) || (keepBand != split && keepBand != split + 1)) return;
+    const int gone = keepBand == split ? split + 1 : split;
+
+    undoManager.takeValues();
+    undoManager.beginNewTransaction ("Remove split");
+    chains.prepareRemoveBand();
+
+    auto hzs = getCrossovers();
+    hzs.remove (split);
+    for (int b = gone; b < n - 1; ++b) copyBandSettings (b + 1, b);
+    for (int i = split; i < hzs.size(); ++i) setPlain (ids::crossover (i), hzs[i]);
+    setPlain (ids::numBands, (float) (n - 1));
+
+    // what is no longer in use is at its defaults, as in a new instance
+    for (auto& suffix : ids::bandSuffixes)
+        if (auto& p = bandParam (n - 1, suffix); ! juce::exactlyEqual (p.getValue(), p.getDefaultValue()))
+            setPlain (ids::band (n - 1, suffix), p.convertFrom0to1 (p.getDefaultValue()));
+    setPlain (ids::crossover (n - 2), defaults::crossovers[n - 2]);
+
+    undoManager.takeValues();
+    chains.removeBand (gone);
+    handleUpdateNowIfNeeded();
 }
 
 juce::AudioProcessorEditor* StSplitProcessor::createEditor()

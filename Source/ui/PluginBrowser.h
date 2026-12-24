@@ -5,7 +5,7 @@ namespace stsplit
 {
 
 /** Searchable plug-in browser (replaces a native menu, which can't hold a search field). Opens on a pane of smoked
-    glass next to the row it adds to; the search field has focus straight away. `band` gives it its colour.
+    glass next to the row it adds to; the search field has focus straight away. `colour` is that of `band`.
 
     - Type to filter: every word must match the name, maker, format or category; names that start with the query
       rank first. Empty search: Recent, then every plug-in grouped by maker.
@@ -29,7 +29,7 @@ public:
 
     /** Opens the browser in the editor that contains `anchor`, next to `anchorArea` (in anchor's coordinates).
         Only one browser is open at a time. */
-    static void show (juce::Component& anchor, juce::Rectangle<int> anchorArea, PluginCatalog&, int band, const juce::String& title,
+    static void show (juce::Component& anchor, juce::Rectangle<int> anchorArea, PluginCatalog&, int band, juce::Colour colour, const juce::String& title,
                       const juce::String& subtitle, std::function<void (const juce::PluginDescription&)> onChosen);
     /** The open browser, if any (tests / snapshots). */
     static PluginBrowser* getOpen();
@@ -42,6 +42,7 @@ public:
     int getNumResults() const;
     /** What Return does: inserts the highlighted plug-in and closes. */
     void insertHighlighted();
+    void close();
     static constexpr int panelWidth = 398, panelHeight = 432, margin = GlassPane::margin;
 
     void paintOverChildren (juce::Graphics&) override;
@@ -50,7 +51,7 @@ public:
     bool hitTest (int x, int y) override { return getPanelBounds().contains (x, y); }
 
 private:
-    PluginBrowser (PluginCatalog&, GlassBackground&, int band, const juce::String& title, const juce::String& subtitle,
+    PluginBrowser (PluginCatalog&, GlassBackground&, int band, juce::Colour colour, const juce::String& title, const juce::String& subtitle,
                    std::function<void (const juce::PluginDescription&)> onChosen);
 
     struct List;
@@ -70,7 +71,6 @@ private:
 
     void refresh();
     void choose (const juce::PluginDescription&);
-    void close();
     void moveHighlight (int delta);
 
     juce::Rectangle<int> getPanelBounds() const noexcept { return getLocalBounds().reduced (margin); }

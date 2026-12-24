@@ -91,7 +91,7 @@ void FooterBar::drawKey (juce::Graphics& g) const
 {
     // Input: the light-grey body. Added: solid, in the bands' colours. Removed: dotted.
     const auto& t = st::Theme::get();
-    const auto low = getBandColour (0), high = getBandColour (kMaxBands - 1);
+    const auto low = getBandColour (0, 2), high = getBandColour (1, 2);
     const float y = (float) getHeight() * 0.5f + 0.5f;
     auto item = [&] (float x, const char* text, auto&& sample)
     {

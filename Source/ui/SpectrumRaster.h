@@ -16,6 +16,7 @@ public:
     struct Look
     {
         juce::Colour body, line;                        // fill and edge of the grey part
+        int numBands = kMinBands;                       // how many of these are in use:
         std::array<juce::Colour, kMaxBands> bands;      // what each band's plug-ins change
         std::array<float, kMaxBands> strength {};       // 0..1: how strongly (less for a band that isn't heard)
         std::array<float, kMaxCrossovers> splits {};    // x of the split points (component coordinates)

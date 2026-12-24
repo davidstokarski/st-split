@@ -3,6 +3,18 @@
 namespace stsplit
 {
 
+namespace
+{
+    constexpr double kFadeSeconds = 0.005;   // out, and in again, around another number of bands
+
+    /** The first `count` samples out of a delay line are from before its band came into use. */
+    void silenceStale (juce::AudioBuffer<float>& buffer, int channels, int count, int numSamples) noexcept
+    {
+        if (count <= 0) return;
+        for (int c = 0; c < channels; ++c) buffer.clear (c, 0, juce::jmin (count, numSamples));
+    }
+}
+
 void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels, int maxLatencySamples)
 {
     sr = sampleRate;
@@ -32,12 +44,24 @@ void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels, int 
         audible[(size_t) b].prepare (sr, 8.0);
     }
 
+    fadeLength = juce::jmax (1, juce::roundToInt (sr * kFadeSeconds));
+
     applySettings();
     reset();
 }
 
 void Engine::reset() noexcept
 {
+    if (changing)
+    {
+        settings = next;
+        changing = false;
+        applySettings();
+    }
+    fadePosition = fadeLength;
+    ran = false;
+    age.fill (maxLatency);   // the lines are cleared below: silence is all they hold
+
     crossover.reset();
     for (auto& d : dryDelay) d.reset();
     for (auto& d : alignDelay) d.reset();
@@ -46,6 +70,11 @@ void Engine::reset() noexcept
 
     inGain.setCurrentAndTarget (st::dsp::dbToGain (settings.inputGainDb));
     outGain.setCurrentAndTarget (st::dsp::dbToGain (settings.outputGainDb));
+    snapBands();
+}
+
+void Engine::snapBands() noexcept
+{
     for (int b = 0; b < kMaxBands; ++b)
     {
         const auto& s = settings.bands[(size_t) b];
@@ -58,15 +87,34 @@ void Engine::reset() noexcept
 
 void Engine::setSettings (const EngineSettings& s) noexcept
 {
-    if (s == settings) return;   // called for every block: nothing below needs doing while nothing moves
+    jassert (s.numBands >= 1 && s.numBands <= kMaxBands);
+    if (s == (changing ? next : settings)) return;   // called for every block: nothing below needs doing while nothing moves
+    if (changing || (ran && s.numBands != settings.numBands))
+    {
+        next = s;   // process() takes it over once the output has faded out
+        changing = true;
+        return;
+    }
     settings = s;
     applySettings();
+}
+
+/** The output is silent right now: everything jumps to its new value. */
+void Engine::switchBands() noexcept
+{
+    const int before = settings.numBands;
+    settings = next;
+    changing = false;
+    crossover.reset();
+    applySettings();
+    snapBands();
+    for (int b = before; b < settings.numBands; ++b) age[(size_t) b] = 0;
 }
 
 void Engine::applySettings() noexcept
 {
     const auto& s = settings;
-    crossover.setNumBands (kMaxBands);
+    crossover.setNumBands (s.numBands);
     crossover.setSlope (s.slope);
     for (int i = 0; i < kMaxCrossovers; ++i)
         crossover.setCrossoverFrequency (i, s.crossovers[(size_t) i]);
@@ -103,9 +151,9 @@ float* Engine::Tap::at (int delay, int n) noexcept
     return line.data() + delay;
 }
 
-void Engine::Tap::finish (int n) noexcept
+void Engine::Tap::finish (int start, int n) noexcept
 {
-    std::copy_n (line.begin(), n, out.begin());
+    std::copy_n (line.begin(), n, out.begin() + start);
     const int rest = juce::jmax (0, pending - n);
     std::copy_n (line.begin() + n, rest, line.begin());
     std::fill (line.begin() + rest, line.begin() + pending, 0.0f);
@@ -151,8 +199,31 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
 {
     jassert (n <= maxBlock);
     n = juce::jmin (n, maxBlock);
+    if (n <= 0 || juce::jmin (numCh, io.getNumChannels()) <= 0) return;
+
+    if (tapChains && ! tapped)   // whatever was under way when the taps were switched off
+    {
+        tapIn.clear();
+        tapOut.clear();
+    }
+    tapped = tapChains;
+    ran = true;
+
+    for (int done = 0; done < n;)
+    {
+        if (changing && fadePosition == 0) switchBands();
+        const int m = changing ? juce::jmin (n - done, fadePosition) : n - done;
+        juce::AudioBuffer<float> part (io.getArrayOfWritePointers(), io.getNumChannels(), done, m);
+        render (part, done, m, chains, tapChains);
+        done += m;
+    }
+}
+
+/** `io` holds the n samples from `start` on of the block being processed. */
+void Engine::render (juce::AudioBuffer<float>& io, int start, int n, BandProcessor* chains, bool tapChains) noexcept
+{
     const int ch = juce::jmin (numCh, io.getNumChannels());
-    if (n <= 0 || ch <= 0) return;
+    const int numBands = settings.numBands;
 
     // ---- input gain into a private buffer (the crossover input must not alias its outputs); copy and gain in one pass
     if (inGain.isSmoothing())
@@ -183,7 +254,7 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
     // ---- every band arrives as late as the slowest chain
     std::array<int, kMaxBands> chainLatency {};
     int total = 0;
-    for (int b = 0; b < kMaxBands; ++b)
+    for (int b = 0; b < numBands; ++b)
     {
         const int l = chains != nullptr ? juce::jlimit (0, maxLatency, chains->getBandLatency (b)) : 0;
         total = juce::jmax (total, l);
@@ -191,14 +262,7 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
     }
     latency = total;
 
-    if (tapChains && ! tapped)   // whatever was under way when the taps were switched off
-    {
-        tapIn.clear();
-        tapOut.clear();
-    }
-    tapped = tapChains;
-
-    for (int b = 0; b < kMaxBands; ++b)
+    for (int b = 0; b < numBands; ++b)
     {
         const auto bi = (size_t) b;
         juce::AudioBuffer<float> wet (bandBuffers[bi].getArrayOfWritePointers(), numCh, n);
@@ -218,6 +282,7 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
         // Dry: aligned with the chain's output (a delay of 0 leaves it as it is and only keeps the line's history).
         dryDelay[bi].setDelay (chainLatency[bi]);
         dryDelay[bi].process (dry, n);
+        silenceStale (dry, numCh, chainLatency[bi] - age[bi], n);
 
         if ((bypass || ! processed) && ! asItIs)
             for (int c = 0; c < numCh; ++c)
@@ -251,6 +316,8 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
 
         alignDelay[bi].setDelay (total - chainLatency[bi]);
         alignDelay[bi].process (wet, n);
+        silenceStale (wet, numCh, total - chainLatency[bi] - age[bi], n);
+        age[bi] = juce::jmin (maxLatency, age[bi] + n);
 
         float peak = 0.0f;
         for (int c = 0; c < ch; ++c)
@@ -272,12 +339,24 @@ void Engine::process (juce::AudioBuffer<float>& io, int n, BandProcessor* chains
 
     if (tapChains)
     {
-        tapIn.finish (n);
-        tapOut.finish (n);
+        tapIn.finish (start, n);
+        tapOut.finish (start, n);
     }
 
     if (outGain.isSmoothing() || ! juce::exactlyEqual (outGain.getCurrent(), 1.0f))   // x * 1 is x
         applyGain (outGain, io, ch, n);
+
+    if (changing || fadePosition < fadeLength)
+    {
+        float* ramp = ramps.getWritePointer (0);
+        for (int i = 0; i < n; ++i)
+        {
+            fadePosition = juce::jlimit (0, fadeLength, fadePosition + (changing ? -1 : 1));
+            ramp[i] = (float) fadePosition / (float) fadeLength;
+        }
+        for (int c = 0; c < ch; ++c)
+            juce::FloatVectorOperations::multiply (io.getWritePointer (c), ramp, n);
+    }
 }
 
 } // namespace stsplit

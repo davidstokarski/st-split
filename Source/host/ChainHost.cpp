@@ -47,7 +47,7 @@ struct ChainHost::Slot : juce::AudioProcessorListener
 
 //==============================================================================
 ChainHost::ChainHost (juce::AudioProcessor& o, juce::AudioProcessorValueTreeState& s, juce::UndoManager& u)
-    : owner (o), apvts (s), undo (u)
+    : owner (o), apvts (s), undo (u), numBands (s.getRawParameterValue (ids::numBands))
 {
     catalog->setDefaultPreferenceFor (owner.wrapperType);
     midi.ensureSize (4096);
@@ -84,11 +84,11 @@ juce::ValueTree ChainHost::getChainsTree()
         chains = juce::ValueTree (chainsType);
         apvts.state.appendChild (chains, nullptr);
     }
-    // Exactly kMaxBands BAND children (sessions saved with more bands keep their extra trees untouched).
-    int numBands = 0;
+    // At least kMaxBands BAND children (sessions saved with more bands keep their extra trees untouched).
+    int count = 0;
     for (const auto& c : chains)
-        if (c.hasType (bandType)) ++numBands;
-    for (; numBands < kMaxBands; ++numBands)
+        if (c.hasType (bandType)) ++count;
+    for (; count < kMaxBands; ++count)
         chains.appendChild (juce::ValueTree (bandType), nullptr);
     return chains;
 }
@@ -128,12 +128,12 @@ ChainHost::Slot* ChainHost::findSlot (const juce::String& uid) const
 //==============================================================================
 bool ChainHost::canAdd (int band) const
 {
-    return juce::isPositiveAndBelow (band, kMaxBands) && getNumSlots (band) < kMaxSlots;
+    return isBand (band) && getNumSlots (band) < kMaxSlots;
 }
 
 juce::String ChainHost::addPlugin (int band, int index, const juce::PluginDescription& desc)
 {
-    if (! juce::isPositiveAndBelow (band, kMaxBands)) return {};
+    if (! isBand (band)) return {};
     auto bandTree = getBandTree (band);
     if (bandTree.getNumChildren() >= kMaxSlots) return {};
 
@@ -165,7 +165,7 @@ void ChainHost::removeSlot (const juce::String& uid)
 void ChainHost::moveSlot (const juce::String& uid, int toBand, int toIndex)
 {
     auto tree = findSlotTree (uid);
-    if (! tree.isValid() || ! juce::isPositiveAndBelow (toBand, kMaxBands)) return;
+    if (! tree.isValid() || ! isBand (toBand)) return;
     auto from = tree.getParent();
     auto to = getBandTree (toBand);
     const int fromIndex = from.indexOf (tree);
@@ -181,7 +181,7 @@ void ChainHost::moveSlot (const juce::String& uid, int toBand, int toIndex)
     else
     {
         if (to.getNumChildren() >= kMaxSlots) return;
-        undo.beginNewTransaction ("Move " + getDescription (uid).name + " to " + getBandName (toBand));
+        undo.beginNewTransaction ("Move " + getDescription (uid).name + " to " + getBandName (toBand, getNumBands()));
         from.removeChild (tree, &undo);
         to.addChild (tree, juce::jlimit (0, to.getNumChildren(), toIndex), &undo);
     }
@@ -215,6 +215,44 @@ void ChainHost::setSlotBypassed (const juce::String& uid, bool b)
     if (! tree.isValid() || (bool) tree[bypassProp] == b) return;
     undo.beginNewTransaction (juce::String (b ? "Bypass " : "Enable ") + getDescription (uid).name);
     tree.setProperty (bypassProp, b, &undo);
+    handlePendingChanges();
+}
+
+//==============================================================================
+// A split more or less. The tree holds kMaxBands bands before and after, one more in between.
+
+void ChainHost::insertBand (int band)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    auto chains = getChainsTree();
+    chains.addChild (juce::ValueTree (bandType), chains.indexOf (getBandTree (band)), &undo);
+}
+
+void ChainHost::finishInsertBand()
+{
+    // the one that was pushed out at the top: it wasn't in use
+    getChainsTree().removeChild (getBandTree (kMaxBands), &undo);
+    handlePendingChanges();
+}
+
+void ChainHost::prepareRemoveBand()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    auto chains = getChainsTree();
+    chains.addChild (juce::ValueTree (bandType), chains.indexOf (getBandTree (kMaxBands - 1)) + 1, &undo);
+}
+
+void ChainHost::removeBand (int band)
+{
+    if (juce::isPositiveAndBelow (band, kMaxBands))
+        for (auto& s : bands[(size_t) band]) flushSlot (*s);   // so undo brings them back exactly as they were
+    getChainsTree().removeChild (getBandTree (band), &undo);
+    handlePendingChanges();
+}
+
+void ChainHost::numBandsChanged()
+{
+    if (loadedBands != getNumBands()) scheduleReconcile (false);
     handlePendingChanges();
 }
 
@@ -405,14 +443,23 @@ void ChainHost::valueTreePropertyChanged (juce::ValueTree& t, const juce::Identi
 
 void ChainHost::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& child)
 {
-    if (! ignoreTreeChanges && (child.hasType (chainsType) || isInChains (parent)))
-        scheduleReconcile (false);
+    if (ignoreTreeChanges) return;
+    if (parent.hasType (chainsType) && child.hasType (bandType)) holdSettings();
+    if (child.hasType (chainsType) || isInChains (parent)) scheduleReconcile (false);
 }
 
 void ChainHost::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& child, int)
 {
-    if (! ignoreTreeChanges && (child.hasType (chainsType) || isInChains (parent)))
-        scheduleReconcile (false);
+    if (ignoreTreeChanges) return;
+    if (parent.hasType (chainsType) && child.hasType (bandType)) holdSettings();
+    if (child.hasType (chainsType) || isInChains (parent)) scheduleReconcile (false);
+}
+
+/** The bands' parameters are about to change with their chains: the audio thread waits for the reconcile that follows. */
+void ChainHost::holdSettings()
+{
+    const juce::ScopedLock al (audioLock);
+    bandsMoving = true;
 }
 
 void ChainHost::valueTreeChildOrderChanged (juce::ValueTree& parent, int, int)
@@ -459,6 +506,7 @@ void ChainHost::reconcile (bool fullReload)
         }
     }
 
+    const int inUse = loadedBands = getNumBands();
     std::array<std::vector<std::unique_ptr<Slot>>, kMaxBands> next;
     std::vector<std::pair<Slot*, juce::ValueTree>> toLoad;
 
@@ -466,7 +514,7 @@ void ChainHost::reconcile (bool fullReload)
     for (auto bandTree : chains)
     {
         if (! bandTree.hasType (bandType)) continue;
-        if (b >= kMaxBands) break;
+        if (b >= inUse) break;
 
         for (auto slotTree : bandTree)
         {
@@ -516,10 +564,14 @@ void ChainHost::reconcile (bool fullReload)
         bands = std::move (next);
     }
 
+    // Those whose band is just not in use any more keep their latest settings.
+    if (! fullReload)
+        for (auto& entry : pool) flushSlot (*entry.second);
+
     // Leftovers are gone from the tree: close their editors, swap them out of the audio snapshot, then destroy.
     for (auto& entry : pool)   // (not a structured binding: clang 15, the Linux build, can't capture one)
         listeners.call ([&entry] (Listener& l) { l.slotRemoved (entry.first); });
-    publish();
+    publish (true);
     pool.clear();
 
     for (auto& [slot, tree] : toLoad)
@@ -603,7 +655,7 @@ void ChainHost::finishLoad (const juce::String& uid, int generation, std::unique
 }
 
 //==============================================================================
-void ChainHost::publish()
+void ChainHost::publish (bool bandsInPlace)
 {
     Live next;
     double tail = 0.0;
@@ -628,6 +680,7 @@ void ChainHost::publish()
     {
         const juce::ScopedLock al (audioLock);
         live = next;
+        if (bandsInPlace) bandsMoving = false;
         for (int b = 0; b < kMaxBands; ++b)
             bandLatency[(size_t) b].store (next.latency[(size_t) b], std::memory_order_relaxed);
     }

@@ -11,10 +11,10 @@ namespace
 
 BandPanel::BandPanel (StSplitProcessor& p, int b)
     : proc (p), band (b),
-      power (p.bandParam (b, "bypass"), &p.undoManager, getBandColour (b)),
-      mix (p.bandParam (b, "mix"), &p.undoManager, "Mix", BandKnob::Style::arc, getBandColour (b), "%",
+      power (p.bandParam (b, "bypass"), &p.undoManager, getBandColour (b, p.getNumBands())),
+      mix (p.bandParam (b, "mix"), &p.undoManager, "Mix", BandKnob::Style::arc, getBandColour (b, p.getNumBands()), "%",
            [] (float v) { return juce::String (juce::roundToInt (v)); }),
-      level (p.bandParam (b, "level"), &p.undoManager, "Level", BandKnob::Style::ticks, getBandColour (b), "dB",
+      level (p.bandParam (b, "level"), &p.undoManager, "Level", BandKnob::Style::ticks, getBandColour (b, p.getNumBands()), "dB",
              [] (float v) { return st::params::formatDb (v, 1, false); })
 {
     power.setTooltip ("Band plug-ins on / off (off passes the band through untouched)");

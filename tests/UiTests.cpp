@@ -63,16 +63,17 @@ int uiTests (const juce::PluginDescription& effect)
     auto& e = *dynamic_cast<StSplitEditor*> (owner.get());
 
     auto addRowCentre = [&] (int band) { auto& s = e.getStack (band); return e.getLocalPoint (&s, s.getAddRowBounds().getCentre()); };
-    auto names = [] (int band) { return getBandName (band); };
+    const int numBands = p.getNumBands();
+    auto names = [numBands] (int band) { return getBandName (band, numBands); };
 
     // Empty, partly filled, one short of full; every band, whichever band is selected.
     for (const int count : { 0, 2, kMaxSlots - 1 })
     {
-        for (int b = 0; b < kMaxBands; ++b)
+        for (int b = 0; b < numBands; ++b)
             while (chains.getNumSlots (b) < count) chains.addPlugin (b, chains.getNumSlots (b), effect);
 
-        for (int selected = 0; selected < kMaxBands; ++selected)
-            for (int band = 0; band < kMaxBands; ++band)
+        for (int selected = 0; selected < numBands; ++selected)
+            for (int band = 0; band < numBands; ++band)
             {
                 e.selectBand (selected);
                 e.settle();
@@ -87,9 +88,9 @@ int uiTests (const juce::PluginDescription& effect)
     }
 
     // What is chosen goes into the band that was clicked.
-    for (int band = 0; band < kMaxBands; ++band)
+    for (int band = 0; band < numBands; ++band)
     {
-        const int other = (band + 1) % kMaxBands, before = chains.getNumSlots (other);
+        const int other = (band + 1) % numBands, before = chains.getNumSlots (other);
         e.selectBand (other);
         e.settle();
         click (e, addRowCentre (band));
@@ -110,7 +111,7 @@ int uiTests (const juce::PluginDescription& effect)
 
     // Dropping rows: into the other band, and to another place in the same one.
     std::cout << "Drag and drop\n";
-    for (int b = 0; b < kMaxBands; ++b)
+    for (int b = 0; b < numBands; ++b)
         while (chains.getNumSlots (b) > 2 - b) chains.removeSlot (chains.getSlots (b).back().uid);   // two in Low, one in High
     e.settle();
     auto drop = [&] (int band, const juce::String& uid, float y)

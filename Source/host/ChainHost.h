@@ -9,7 +9,7 @@ namespace stsplit
 
     Source of truth = apvts.state:
         CHAINS
-          BAND (one per band, in order)
+          BAND (kMaxBands of them, in order; those from `num_bands` on are kept but not loaded)
             SLOT uid="…" bypass="0" state="<base64 plug-in state>"
               PLUGIN …            (juce::PluginDescription XML)
     Every edit (add / remove / move / replace / bypass) is an undoable change of that tree, and a reconciler turns
@@ -18,6 +18,10 @@ namespace stsplit
     replacement (preset, A/B, session) also re-applies each plug-in's saved state. Plug-in states are written back
     into the tree when the host saves, before a slot is removed, and about once a second for plug-ins that reported
     changes.
+
+    Adding or removing a split moves whole BANDs up or down (insertBand / removeBand), so their plug-ins keep running.
+    The parameters move with them: AudioScope::canTakeSettings keeps the audio thread on its previous settings from the
+    first change of such an edit (or its undo) until the chains are in their new places, so both arrive in the same block.
 
     Audio: the audio thread runs a published snapshot of the chains under a try-lock (never blocks; if an edit holds
     the lock for its pointer swap the engine substitutes the aligned dry band for that block). Removed instances are
@@ -53,6 +57,17 @@ public:
     void moveSlot (const juce::String& uid, int toBand, int toIndex);
     void replacePlugin (const juce::String& uid, const juce::PluginDescription&);
     void setSlotBypassed (const juce::String& uid, bool);
+
+    // The chains' part of adding / removing a split, inside the caller's undo transaction. The caller sets the
+    // parameters in between: with the chains first and last, undo and redo both start with them too.
+    /** Makes room for an empty band at `band`; the chains from there on move up. Then set the parameters, then finishInsertBand(). */
+    void insertBand (int band);
+    void finishInsertBand();
+    /** Before the parameters are set; then removeBand() drops the band with its plug-ins and the chains above move down. */
+    void prepareRemoveBand();
+    void removeBand (int band);
+    /** The number of bands changed by itself (host, undo, preset): loads or unloads what that takes. */
+    void numBandsChanged();
 
     //==============================================================================
     enum class Status { loading, ready, failed };
@@ -109,6 +124,8 @@ public:
         int getBandLatency (int band) const noexcept override;
         bool processBand (int band, juce::AudioBuffer<float>&, int numSamples) noexcept override;
         bool isBandEmpty (int band) const noexcept override { return locked && host.live.count[(size_t) band] == 0; }
+        /** False while chains and parameters are being moved to other bands: keep the previous settings for this block. */
+        bool canTakeSettings() const noexcept { return locked && ! host.bandsMoving; }
 
     private:
         ChainHost& host;
@@ -123,6 +140,7 @@ private:
     juce::AudioProcessor& owner;
     juce::AudioProcessorValueTreeState& apvts;
     juce::UndoManager& undo;
+    std::atomic<float>* const numBands;
     juce::SharedResourcePointer<PluginCatalog> catalog;
     juce::ListenerList<Listener> listeners;
 
@@ -137,6 +155,7 @@ private:
         std::array<int, kMaxBands> count {}, latency {};
     };
     Live live;
+    bool bandsMoving = false;
     juce::CriticalSection audioLock;
     juce::MidiBuffer midi;
 
@@ -151,8 +170,11 @@ private:
 
     std::atomic<bool> reconcilePending { false }, fullReloadPending { false }, latencyDirty { false };
     bool ignoreTreeChanges = false;
+    int loadedBands = kMinBands;   // as of the last reconcile
 
     // Tree
+    int getNumBands() const noexcept { return juce::jlimit (kMinBands, kMaxBands, juce::roundToInt (numBands->load (std::memory_order_relaxed))); }
+    bool isBand (int band) const noexcept { return juce::isPositiveAndBelow (band, getNumBands()); }
     juce::ValueTree getChainsTree();
     juce::ValueTree getBandTree (int band);
     juce::ValueTree findSlotTree (const juce::String& uid);
@@ -166,7 +188,7 @@ private:
     void applySavedState (Slot&, const juce::ValueTree& slotTree);
     void flushSlot (Slot&);
     Slot* findSlot (const juce::String& uid) const;
-    void publish();
+    void publish (bool bandsInPlace = false);
     void notifyChanged();
     static void processSlot (Slot&, juce::AudioBuffer<float>&, int numSamples, juce::MidiBuffer&, juce::AudioPlayHead*) noexcept;
 
@@ -177,6 +199,7 @@ private:
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override;
     void valueTreeRedirected (juce::ValueTree&) override;
     void scheduleReconcile (bool full);
+    void holdSettings();
 
     void handleAsyncUpdate() override;
     void timerCallback() override { flushStates (true); }
