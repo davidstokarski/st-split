@@ -73,10 +73,20 @@ juce::Rectangle<float> SplitStrip::getPluginArea (int band, int index) const
                                                                         : rack.reduced (0.0f, 2.5f).withHeight (rowHeight).translated (0.0f, rowHeight * (float) index);
 }
 
-juce::Rectangle<float> SplitStrip::splitArea (int split, juce::Rectangle<float> r) const
+/** The tags on the splits, from left to right; one that has no room beside the name and its neighbours lies outside the card. */
+std::vector<juce::Rectangle<float>> SplitStrip::splitAreas (juce::Rectangle<float> r) const
 {
-    const float x = r.getX() + edge (split + 1) * r.getWidth(), width = st::fonts::stringWidth (st::fonts::semibold (11.5f), st::card::hzText (state.splits[(size_t) split])) + 14.0f;
-    return { x - 0.5f * width, r.getY() + 6.0f, width, 20.0f };
+    std::vector<juce::Rectangle<float>> areas;
+    float free = r.getX() + 62.0f;   // right of the card's name
+    for (int i = 0; i < numBands() - 1; ++i)
+    {
+        const float x = r.getX() + edge (i + 1) * r.getWidth(), width = st::fonts::stringWidth (st::fonts::semibold (11.5f), st::card::hzText (state.splits[(size_t) i])) + 14.0f;
+        const float left = juce::jmax (free, x - 0.5f * width);
+        const bool fits = x > left + 6.0f && x < left + width - 6.0f && left + width < r.getRight();   // still over its line
+        areas.push_back (fits ? juce::Rectangle<float> (left, r.getY() + 6.0f, width, 20.0f) : juce::Rectangle<float> (-200.0f, -200.0f, 1.0f, 1.0f));
+        if (fits) free = left + width + 3.0f;
+    }
+    return areas;
 }
 
 //==============================================================================
@@ -258,11 +268,19 @@ void SplitStrip::paintPicture (juce::Graphics& g, juce::Rectangle<float> r, Mode
         }
         else if (! band.plugins.empty())
         {
-            const float width = juce::jmin (26.0f, range.getLength() - 6.0f);
-            if (width > 4.0f) paintBlocks (g, juce::Rectangle<float> (width, 34.0f).withCentre ({ centre, r.getY() + 47.0f }), b, 6.0f);
+            const float width = juce::jmin (26.0f, range.getLength() - 6.0f), bottom = juce::jmin (r.getY() + 62.0f, y (b) - 11.0f);
+            if (width > 4.0f) paintBlocks (g, juce::Rectangle<float> (centre - 0.5f * width, r.getY() + 28.0f, width, bottom - r.getY() - 28.0f), b, 5.0f);
         }
 
-        if (range.getLength() > (open ? 20.0f : 30.0f)) st::card::pill (g, { centre, y (b) }, c, ! open || b == selected, open, open && activeHandle() == b);
+        if (open && range.getLength() < 36.0f)   // no room for a pill
+        {
+            const auto dot = juce::Rectangle<float> (10.0f, 10.0f).withCentre ({ centre, y (b) });
+            g.setColour (b == selected || activeHandle() == b ? c.interpolatedWith (juce::Colours::white, 0.3f) : t.silkFace);
+            g.fillEllipse (dot);
+            g.setColour (c);
+            g.drawEllipse (dot, 1.6f);
+        }
+        else if (range.getLength() > 30.0f) st::card::pill (g, { centre, y (b) }, c, ! open || b == selected, open, open && activeHandle() == b);
         if (open && range.getLength() > 54.0f)
         {
             const float below = juce::jmin (r.getBottom() - 8.0f, y (b) + 22.0f);
@@ -273,19 +291,20 @@ void SplitStrip::paintPicture (juce::Graphics& g, juce::Rectangle<float> r, Mode
     }
 
     if (open)
+    {
+        const auto tags = splitAreas (r);
         for (int i = 0; i < n - 1; ++i)
         {
-            // close together, only the ones that fit; the one under the pointer always
-            const auto a = splitArea (i, r);
+            const auto a = tags[(size_t) i];
             const bool active = activeHandle() == n + i;
-            const bool room = i == 0 || splitArea (i - 1, r).getRight() + 3.0f < a.getX();
-            if (! room && ! active) continue;
+            if (a.getX() < 0.0f) continue;
             g.setColour (t.bg3.interpolatedWith (t.bg4, active ? 0.8f : 0.1f));
             g.fillRoundedRectangle (a, 7.0f);
             g.setColour (juce::Colours::white.withAlpha (active ? 0.4f : 0.22f));
             g.drawRoundedRectangle (a.reduced (0.5f), 6.5f, 1.0f);
             st::card::text (g, st::card::hzText (state.splits[(size_t) i]), a.getCentreX(), a.getCentreY() + 4.0f, 11.5f, t.text, juce::Justification::horizontallyCentred);
         }
+    }
 }
 
 //==============================================================================
@@ -306,10 +325,11 @@ std::vector<st::CardView::Handle> SplitStrip::getHandles (juce::Rectangle<float>
         h.press = [self, b] { self->selected = b; };
         handles.push_back (std::move (h));
     }
+    const auto tags = splitAreas (r);
     for (int i = 0; i < n - 1; ++i)
     {
         Handle h;
-        h.area = splitArea (i, r);
+        h.area = tags[(size_t) i];
         h.name = "Split " + juce::String (i + 1);
         h.x = &proc.param (ids::crossover (i));
         h.xValue = [this, r, i] (float x) { return proc.getCrossoverRange (i).clipValue (st::card::hzAt ((x - r.getX()) / r.getWidth())); };

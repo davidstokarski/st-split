@@ -53,7 +53,7 @@ private:
     juce::Range<float> bandRange (int band, juce::Rectangle<float> picture) const;
     float levelY (float db, juce::Rectangle<float> picture) const;
     juce::Rectangle<float> rackArea (int band, juce::Rectangle<float> picture) const;
-    juce::Rectangle<float> splitArea (int split, juce::Rectangle<float> picture) const;
+    std::vector<juce::Rectangle<float>> splitAreas (juce::Rectangle<float> picture) const;
     void paintBlocks (juce::Graphics&, juce::Rectangle<float> column, int band, float blockHeight) const;
     void paintSound (juce::Graphics&, juce::Rectangle<float>) const;
     void paintPicture (juce::Graphics&, juce::Rectangle<float>, Mode) override;
