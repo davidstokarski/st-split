@@ -15,11 +15,13 @@ Split a track at any frequency and run **your own plug-ins** on each side: a com
 
 On macOS:
 
-1. Copy `ST Split.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `ST Split.component` to `~/Library/Audio/Plug-Ins/Components/`
+1. Copy `ST Split.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `ST Split.component` to `~/Library/Audio/Plug-Ins/Components/`.
+   The same folders in `/Library`, for every user of the Mac, work too.
 2. The builds are ad-hoc signed (not notarised). If macOS blocks them, run once:
    ```bash
-   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"ST Split.vst3" ~/Library/Audio/Plug-Ins/Components/"ST Split.component"
+   sudo find /Library/Audio/Plug-Ins ~/Library/Audio/Plug-Ins -name "ST Split.*" -exec xattr -dr com.apple.quarantine {} +
    ```
+   It asks for your Mac password, which stays invisible while you type.
 3. Restart your DAW.
 
 On Windows (64-bit, VST3), extract the zip and run `Install.cmd`, or copy `ST Split.vst3` to
