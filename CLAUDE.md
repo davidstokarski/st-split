@@ -32,6 +32,11 @@ Plugin-specific notes:
   (`AudioScope::canTakeSettings`), so parameters and chains switch in the same block. Audio thread:
   `ChainHost::AudioScope` try-locks the published snapshot for one block; edits swap the snapshot under that lock and destroy removed instances only afterwards. Never call into a hosted
   instance from the audio thread outside `AudioScope`, and never block the audio thread on the lock.
+  Two more rules, both from crashes: (1) never read `apvts.state` in `ChainHost`; a host may restore a session on its own thread, where
+  JUCE exchanges that member. Work on `getChainsTree()` (a second handle, exchanged under a lock in `takeState`, which also completes
+  older sessions first). While `fullReloadPending` is set the tree is ahead of the plug-ins, so their settings must not be written into
+  it. (2) Never destroy a hosted instance yourself: hand it to `closePlugin` (`Source/host/PluginCloser.*`). macOS can still have a call
+  to an Audio Unit's listener queued on the main run loop and throws if it is gone, so AUs are destroyed a few rounds of the loop later.
 - Plug-in list: `Source/host/PluginCatalog.*` (process-wide `SharedResourcePointer`): AUs from the component
   registry (`AudioUnitList.cpp`, no instantiation); VST3s are opened only by the `ST Split Scanner` helper
   (`scanner/Main.cpp`, embedded in each bundle's `Contents/Helpers` by CMake before JUCE re-signs and installs),
@@ -67,6 +72,8 @@ Plugin-specific notes:
   `StSplitPluginTests --snapshot <dir>` (look at the PNGs), `auval -v aufx Stsp StAu`.
   Old sessions: `--state-compat` (states, presets and audio of the released binaries, `tests/fixtures/README.md`; part of
   the normal run). Analyser taps and slot meters: `--taps`.
+  After touching `Source/host`: `--splits` in a build with `-fsanitize=thread` (it restores sessions on another thread and closes
+  plug-ins whose parameters are moving) must report nothing.
   Website videos: `StSplitPluginTests --video <dir> [scene ...]` (`tests/VideoRender.cpp`, on the shell's
   `st_shell/testing/st_video.h`; hosts Apple's AUs): scenes distort-highs, delay-top.
 - Anything reusable belongs in st-shell, not here.

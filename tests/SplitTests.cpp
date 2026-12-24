@@ -3,7 +3,11 @@
 //   StSplitPluginTests --splits
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "host/PluginCloser.h"
 #include <st_shell/testing/st_test_app.h>
+#if JUCE_MAC
+ #include <AudioToolbox/AudioUnitUtilities.h>
+#endif
 #include <st_shell/testing/st_gestures.h>
 
 using namespace stsplit;
@@ -343,6 +347,15 @@ void testRestoring (const juce::PluginDescription& effect, const juce::PluginDes
         splits[i] = splitsOf (p);
         counts[i] = describe();
     }
+    // The first as the versions with one split saved it: without the bands that aren't in use.
+    if (auto xml = juce::AudioProcessor::getXmlFromBinary (sessions[0].getData(), (int) sessions[0].getSize()))
+    {
+        auto* saved = xml->getChildByName ("STATE");
+        auto* bands = saved != nullptr ? saved->getChildByName ("CHAINS") : nullptr;
+        while (bands != nullptr && bands->getNumChildElements() > 2) bands->removeChildElement (bands->getChildElement (2), true);
+        check (bands != nullptr && bands->getNumChildElements() == 2, "one of them saved with two bands only");
+        juce::AudioProcessor::copyXmlToBinary (*xml, sessions[0]);
+    }
 
     std::atomic<bool> stop { false };
     std::atomic<float> loudest { 0.0f };
@@ -373,6 +386,95 @@ void testRestoring (const juce::PluginDescription& effect, const juce::PluginDes
     }
     check (same, "... and what is there in the end is the last one (" + splitsOf (p) + ", " + describe() + ")");
 }
+
+/** A host may save right after it has restored, before the plug-ins have taken their restored settings: the save must hold those. */
+void testSavingAfterRestoring (const juce::PluginDescription& effect)
+{
+    std::cout << "Saving right after restoring\n" << std::flush;
+    StSplitProcessor p;
+    p.setPlayConfigDetails (2, 2, 48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    const auto uid = p.getChains().addPlugin (0, 0, effect);
+    auto value = [&] { return p.getChains().getInstance (uid)->getParameters()[0]->getValue(); };
+    auto set = [&] (float v) { p.getChains().getInstance (uid)->getParameters()[0]->setValueNotifyingHost (v); st::pumpMessages (0.05); };
+
+    set (0.25f);
+    const auto wanted = value();
+    juce::MemoryBlock session, savedAgain;
+    p.getStateInformation (session);
+    set (0.75f);
+    const auto other = value();
+    p.setStateInformation (session.getData(), (int) session.getSize());
+    p.getStateInformation (savedAgain);
+    st::pumpMessages (0.1);
+    const auto restored = value();
+    p.setStateInformation (savedAgain.getData(), (int) savedAgain.getSize());
+    st::pumpMessages (0.1);
+    check (std::abs (wanted - other) > 0.1f && std::abs (restored - wanted) < 0.01f && std::abs (value() - wanted) < 0.01f,
+           "a plug-in keeps its restored setting (" + juce::String (wanted, 2) + ", not " + juce::String (other, 2) + "): "
+               + juce::String (restored, 2) + ", saved " + juce::String (value(), 2));
+}
+
+#if JUCE_MAC
+/** What an Audio Unit does when one of its parameters moves by itself or in its own window: it tells whoever listens. */
+void reportChange (juce::AudioPluginInstance& plugin)
+{
+    auto* client = plugin.getAudioUnitClient();
+    if (client == nullptr) return;
+    AudioUnitEvent e {};
+    e.mEventType = kAudioUnitEvent_ParameterValueChange;
+    e.mArgument.mParameter = { client->getAudioUnitHandle(), 0, kAudioUnitScope_Global, 0 };
+    AUEventListenerNotify (nullptr, nullptr, &e);
+}
+
+/** macOS passes such reports on to the message thread, through a timer of its own. If the parameters are still moving while it does, it has
+    the next report queued there already when it is done, but no longer knows: a plug-in that is closed at that moment ("Remove split", a
+    preset, the end of the session) is called after it is gone, and macOS throws, which takes the DAW down. */
+void testClosing (const juce::PluginDescription& effect)
+{
+    std::cout << "Closing hosted plug-ins whose parameters are moving\n" << std::flush;
+    struct Moving : juce::AudioProcessorListener
+    {
+        void audioProcessorParameterChanged (juce::AudioProcessor* p, int, float) override
+        {
+            if (heard++ > 0) return;
+            reportChange (*static_cast<juce::AudioPluginInstance*> (p));   // it moves on ...
+            juce::Thread::sleep (5);                                       // ... and macOS notices while this one is still being passed on
+            CFRunLoopStop (CFRunLoopGetCurrent());                         // whatever comes next comes before the second report
+        }
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+        int heard = 0;
+    };
+    int heard = 0;
+    auto move = [&] (juce::AudioPluginInstance& plugin)
+    {
+        Moving moving;
+        plugin.addListener (&moving);
+        reportChange (plugin);
+        st::pumpMessages (1.0);   // until it stops the loop
+        plugin.removeListener (&moving);
+        heard += moving.heard > 0 ? 1 : 0;
+    };
+    for (int i = 0; i < 10; ++i)
+    {
+        StSplitProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        auto& chains = p.getChains();
+        const auto removed = chains.addPlugin (0, 0, effect), kept = chains.addPlugin (1, 0, effect);
+        st::pumpMessages (0.01);
+        move (*chains.getInstance (removed));
+        chains.removeSlot (removed);
+        chains.handlePendingChanges();
+        st::pumpMessages (0.01);
+        move (*chains.getInstance (kept));   // goes with the processor
+    }
+    const int closing = getNumPluginsClosing();
+    st::pumpMessages (0.6);
+    check (closing > 0 && getNumPluginsClosing() == 0, "they are destroyed from the message loop, soon after");
+    check (heard == 20, "removed from a chain, and gone with ST Split itself (" + juce::String (heard) + " of 20 were moving)");
+}
+#endif
 
 //==============================================================================
 void testDisplay (const juce::PluginDescription& effect)
@@ -479,6 +581,10 @@ int runSplitTests (const juce::PluginDescription& effect, const juce::PluginDesc
     failures = 0;
     testEngine();
     testProcessor (effect, other);
+    testSavingAfterRestoring (effect);
+   #if JUCE_MAC
+    testClosing (effect);
+   #endif
     testRestoring (effect, other);
     testDisplay (effect);
     return failures;

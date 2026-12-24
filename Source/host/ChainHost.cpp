@@ -1,4 +1,5 @@
 #include "ChainHost.h"
+#include "PluginCloser.h"
 
 namespace stsplit
 {
@@ -10,6 +11,7 @@ struct ChainHost::Slot : juce::AudioProcessorListener
     ~Slot() override
     {
         if (instance != nullptr) instance->removeListener (this);
+        closePlugin (std::move (instance));
     }
 
     ChainHost& host;
@@ -51,7 +53,7 @@ ChainHost::ChainHost (juce::AudioProcessor& o, juce::AudioProcessorValueTreeStat
 {
     catalog->setDefaultPreferenceFor (owner.wrapperType);
     midi.ensureSize (4096);
-    getChainsTree();
+    takeState (apvts.state);
     apvts.state.addListener (this);
     startTimer (1000);
 }
@@ -75,25 +77,34 @@ ChainHost::~ChainHost()
 }
 
 //==============================================================================
-juce::ValueTree ChainHost::getChainsTree()
+void ChainHost::takeState (juce::ValueTree tree)
 {
-    const juce::ScopedValueSetter<bool> svs (ignoreTreeChanges, true);
-    auto chains = apvts.state.getChildWithName (chainsType);
-    if (! chains.isValid())
+    // Complete first: once the message thread has it, only the message thread changes it.
     {
-        chains = juce::ValueTree (chainsType);
-        apvts.state.appendChild (chains, nullptr);
+        const IgnoreTreeChanges ignore (*this);
+        auto chains = tree.getChildWithName (chainsType);
+        const bool isNew = ! chains.isValid();
+        if (isNew) chains = juce::ValueTree (chainsType);
+        // At least kMaxBands BAND children (sessions saved with more bands keep their extra trees untouched).
+        int count = 0;
+        for (const auto& c : chains)
+            if (c.hasType (bandType)) ++count;
+        for (; count < kMaxBands; ++count)
+            chains.appendChild (juce::ValueTree (bandType), nullptr);
+        if (isNew) tree.appendChild (chains, nullptr);
     }
-    // At least kMaxBands BAND children (sessions saved with more bands keep their extra trees untouched).
-    int count = 0;
-    for (const auto& c : chains)
-        if (c.hasType (bandType)) ++count;
-    for (; count < kMaxBands; ++count)
-        chains.appendChild (juce::ValueTree (bandType), nullptr);
-    return chains;
+    const juce::ScopedLock sl (stateLock);
+    state = tree;
+    fullReloadPending = true;
 }
 
-juce::ValueTree ChainHost::getBandTree (int band)
+juce::ValueTree ChainHost::getChainsTree() const
+{
+    const juce::ScopedLock sl (stateLock);
+    return state.getChildWithName (chainsType);
+}
+
+juce::ValueTree ChainHost::getBandTree (int band) const
 {
     int i = 0;
     for (auto c : getChainsTree())
@@ -102,7 +113,7 @@ juce::ValueTree ChainHost::getBandTree (int band)
     return {};
 }
 
-juce::ValueTree ChainHost::findSlotTree (const juce::String& uid)
+juce::ValueTree ChainHost::findSlotTree (const juce::String& uid) const
 {
     for (auto bandTree : getChainsTree())
         for (auto slot : bandTree)
@@ -252,7 +263,7 @@ void ChainHost::removeBand (int band)
 
 void ChainHost::numBandsChanged()
 {
-    if (loadedBands != getNumBands()) scheduleReconcile (false);
+    if (loadedBands != getNumBands()) scheduleReconcile();
     handlePendingChanges();
 }
 
@@ -411,10 +422,11 @@ void ChainHost::flushSlot (Slot& s)
     if (s.instance == nullptr || s.status != Status::ready) return;
     auto tree = findSlotTree (s.uid);
     if (! tree.isValid()) return;
+    if (fullReloadPending) return;   // the tree was just restored and is ahead of the plug-ins: they still have to take their state from it
     juce::MemoryBlock mb;
     s.instance->getStateInformation (mb);
     s.stateChanged = false;
-    const juce::ScopedValueSetter<bool> svs (ignoreTreeChanges, true);
+    const IgnoreTreeChanges ignore (*this);
     tree.setProperty (stateProp, mb.toBase64Encoding(), nullptr);
 }
 
@@ -428,31 +440,30 @@ void ChainHost::flushStates (bool onlyChanged)
 }
 
 //==============================================================================
-void ChainHost::scheduleReconcile (bool full)
+void ChainHost::scheduleReconcile()
 {
-    if (full) fullReloadPending = true;
     reconcilePending = true;
     triggerAsyncUpdate();
 }
 
 void ChainHost::valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier& prop)
 {
-    if (! ignoreTreeChanges && t.hasType (slotType) && prop == bypassProp)
-        scheduleReconcile (false);
+    if (ignoringTreeChanges == 0 && t.hasType (slotType) && prop == bypassProp)
+        scheduleReconcile();
 }
 
 void ChainHost::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& child)
 {
-    if (ignoreTreeChanges) return;
+    if (ignoringTreeChanges > 0) return;
     if (parent.hasType (chainsType) && child.hasType (bandType)) holdSettings();
-    if (child.hasType (chainsType) || isInChains (parent)) scheduleReconcile (false);
+    if (child.hasType (chainsType) || isInChains (parent)) scheduleReconcile();
 }
 
 void ChainHost::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& child, int)
 {
-    if (ignoreTreeChanges) return;
+    if (ignoringTreeChanges > 0) return;
     if (parent.hasType (chainsType) && child.hasType (bandType)) holdSettings();
-    if (child.hasType (chainsType) || isInChains (parent)) scheduleReconcile (false);
+    if (child.hasType (chainsType) || isInChains (parent)) scheduleReconcile();
 }
 
 /** The bands' parameters are about to change with their chains: the audio thread waits for the reconcile that follows. */
@@ -464,14 +475,16 @@ void ChainHost::holdSettings()
 
 void ChainHost::valueTreeChildOrderChanged (juce::ValueTree& parent, int, int)
 {
-    if (! ignoreTreeChanges && isInChains (parent))
-        scheduleReconcile (false);
+    if (ignoringTreeChanges == 0 && isInChains (parent))
+        scheduleReconcile();
 }
 
-void ChainHost::valueTreeRedirected (juce::ValueTree&)
+void ChainHost::valueTreeRedirected (juce::ValueTree& tree)
 {
-    // Preset, A/B or session: may arrive on a host thread, so only flag it.
-    scheduleReconcile (true);
+    // Preset, A/B or session: may arrive on a host thread, so only take it and flag it. (The apvts listens to its state from the
+    // start, so it has added missing parameters by now.)
+    takeState (tree);
+    scheduleReconcile();
 }
 
 void ChainHost::handleAsyncUpdate()
@@ -524,7 +537,7 @@ void ChainHost::reconcile (bool fullReload)
             if (uid.isEmpty())
             {
                 uid = juce::Uuid().toString();
-                const juce::ScopedValueSetter<bool> svs (ignoreTreeChanges, true);
+                const IgnoreTreeChanges ignore (*this);
                 slotTree.setProperty (uidProp, uid, nullptr);
             }
 
@@ -621,6 +634,8 @@ void ChainHost::startLoad (Slot& s, const juce::ValueTree& slotTree)
         {
             if (auto* self = weak.get())
                 self->finishLoad (uid, generation, std::move (instance), error);
+            else
+                closePlugin (std::move (instance));
         });
 }
 
@@ -629,7 +644,10 @@ void ChainHost::finishLoad (const juce::String& uid, int generation, std::unique
 {
     auto* s = findSlot (uid);
     if (s == nullptr || s->loadGeneration != generation)
-        return;   // removed or reloaded meanwhile (the instance is simply destroyed)
+    {
+        closePlugin (std::move (instance));   // removed or reloaded meanwhile
+        return;
+    }
 
     if (instance == nullptr)
     {

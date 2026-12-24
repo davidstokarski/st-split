@@ -25,11 +25,12 @@ namespace stsplit
 
     Audio: the audio thread runs a published snapshot of the chains under a try-lock (never blocks; if an edit holds
     the lock for its pointer swap the engine substitutes the aligned dry band for that block). Removed instances are
-    destroyed only after the swap, so the audio thread never touches a dead plug-in. Band latency = sum of the
-    active plug-ins' latencies; the engine aligns bands and the processor reports the maximum to the host.
+    destroyed only after the swap, so the audio thread never touches a dead plug-in; closePlugin (PluginCloser.h) does
+    it. Band latency = sum of the active plug-ins' latencies; the engine aligns bands and the processor reports the
+    maximum to the host.
 
     Threads: editing / queries / listeners on the message thread; prepare / release from the host (not concurrently
-    with processing); AudioScope on the audio thread. */
+    with processing); AudioScope on the audio thread; the state may be replaced on any thread. */
 class ChainHost : private juce::ValueTree::Listener, private juce::AsyncUpdater, private juce::Timer
 {
 public:
@@ -169,15 +170,28 @@ private:
     std::atomic<bool> nonRealtime { false };
 
     std::atomic<bool> reconcilePending { false }, fullReloadPending { false }, latencyDirty { false };
-    bool ignoreTreeChanges = false;
     int loadedBands = kMinBands;   // as of the last reconcile
 
-    // Tree
+    // Tree. The host may restore a session on a thread of its own, and JUCE exchanges `apvts.state` there: the message thread must never
+    // read that member. It works on `state`, a second handle to the same tree, which takeState() exchanges under a lock, together with
+    // `fullReloadPending`: until the next reconcile the plug-ins' own settings are older than the tree.
+    juce::ValueTree state;
+    juce::CriticalSection stateLock;   // held for the exchange only
+    std::atomic<int> ignoringTreeChanges { 0 };
+    struct IgnoreTreeChanges
+    {
+        explicit IgnoreTreeChanges (ChainHost& h) noexcept : host (h) { ++host.ignoringTreeChanges; }
+        ~IgnoreTreeChanges() { --host.ignoringTreeChanges; }
+        ChainHost& host;
+        JUCE_DECLARE_NON_COPYABLE (IgnoreTreeChanges)
+    };
+
+    void takeState (juce::ValueTree);
     int getNumBands() const noexcept { return juce::jlimit (kMinBands, kMaxBands, juce::roundToInt (numBands->load (std::memory_order_relaxed))); }
     bool isBand (int band) const noexcept { return juce::isPositiveAndBelow (band, getNumBands()); }
-    juce::ValueTree getChainsTree();
-    juce::ValueTree getBandTree (int band);
-    juce::ValueTree findSlotTree (const juce::String& uid);
+    juce::ValueTree getChainsTree() const;
+    juce::ValueTree getBandTree (int band) const;
+    juce::ValueTree findSlotTree (const juce::String& uid) const;
     static bool isInChains (const juce::ValueTree&);
 
     // Reconcile / load
@@ -198,7 +212,7 @@ private:
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override;
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override;
     void valueTreeRedirected (juce::ValueTree&) override;
-    void scheduleReconcile (bool full);
+    void scheduleReconcile();
     void holdSettings();
 
     void handleAsyncUpdate() override;
