@@ -573,8 +573,15 @@ void testDisplay (const juce::PluginDescription& effect)
     apart ("all splits at the bottom");
     for (int i = p.getNumSplits(); --i >= 0;) p.setCrossover (i, 20000.0f, true);
     apart ("all splits at the top");
-    press ({ xFor (3000.0f), stripY });
+    // (at 100 Hz: a click on a split's slope tab, and they reach far to the left here, would open a real menu on the screen)
+    const juce::Point<float> free { xFor (100.0f), stripY };
+    press (free);
     check (p.getNumBands() == kMaxBands, "no seventh band");
+    d.removeSplit (0, 0);
+    e.settle();
+    const int bands = p.getNumBands();
+    press (free);
+    check (bands == kMaxBands - 1 && p.getNumBands() == kMaxBands, "... where a click adds one if there is room");
 }
 /** The card in the multiview. */
 void testCard (const juce::PluginDescription& effect, const juce::PluginDescription& other)
