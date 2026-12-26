@@ -131,7 +131,8 @@ void testScans (const juce::File& temp)
     // The DAW closes during a scan: the helper goes at once, and the bundle it was on is looked at next time.
     std::cout << "Closing the DAW during a scan\n";
    #if JUCE_WINDOWS
-    const auto slow = makeHelper (temp, "slow", "ping -n 20 127.0.0.1 >nul");
+    // (endless, and without a program of its own: one would outlive cmd.exe and keep the test's log file open)
+    const auto slow = makeHelper (temp, "slow", "for /l %%i in (0,0,1) do @rem");
    #else
     const auto slow = makeHelper (temp, "slow", "exec sleep 20");
    #endif
