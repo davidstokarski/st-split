@@ -35,7 +35,8 @@ Plugin-specific notes:
   Two more rules, both from crashes: (1) never read `apvts.state` in `ChainHost`; a host may restore a session on its own thread, where
   JUCE exchanges that member. Work on `getChainsTree()` (a second handle, exchanged under a lock in `takeState`, which also completes
   older sessions first). While `fullReloadPending` is set the tree is ahead of the plug-ins, so their settings must not be written into
-  it. (2) Never destroy a hosted instance yourself: hand it to `closePlugin` (`Source/host/PluginCloser.*`). macOS can still have a call
+  it, and they are written through `ProcessorBase::changeQuietly`: that is no edit, and the host must not ask to save for it.
+  (2) Never destroy a hosted instance yourself: hand it to `closePlugin` (`Source/host/PluginCloser.*`). macOS can still have a call
   to an Audio Unit's listener queued on the main run loop and throws if it is gone, so AUs are destroyed a few rounds of the loop later.
 - Plug-in list: `Source/host/PluginCatalog.*` (process-wide `SharedResourcePointer`): AUs from the component
   registry (`AudioUnitList.cpp`, no instantiation); VST3s are opened only by the `ST Split Scanner` helper

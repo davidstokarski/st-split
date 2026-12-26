@@ -75,6 +75,7 @@ struct TestPlugin : juce::AudioPluginInstance
     juce::PluginDescription desc;
     std::vector<float> ring[2];
     int pos = 0;
+    static inline int saves = -1;                // from 0 on: what it saves is another state each time
 
     TestPlugin (const juce::PluginDescription& d, float g, int n)
         : AudioPluginInstance (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())),
@@ -118,7 +119,12 @@ struct TestPlugin : juce::AudioPluginInstance
     void setCurrentProgram (int) override {}
     const juce::String getProgramName (int) override { return {}; }
     void changeProgramName (int, const juce::String&) override {}
-    void getStateInformation (juce::MemoryBlock&) override {}
+    void getStateInformation (juce::MemoryBlock& mb) override
+    {
+        if (saves < 0) return;
+        const auto text = "state " + juce::String (++saves);
+        mb.replaceAll (text.toRawUTF8(), text.getNumBytesAsUTF8());
+    }
     void setStateInformation (const void*, int) override {}
 };
 
@@ -642,6 +648,46 @@ void testAllocations()
     check (count == 0, "no allocation in processBlock with the taps on, off and switching (" + juce::String (count) + ")");
 }
 
+/** The settings of the plug-ins inside go into the state after a restore, and while the host saves: it must not ask to save again for
+    that, but it must when a chain is changed. */
+void testHostNotice()
+{
+    struct Told : juce::AudioProcessorListener
+    {
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& d) override { times += d.nonParameterStateChanged; }
+        int count() { st::pumpMessages (0.3); return std::exchange (times, 0); }
+        int times = 0;
+    } host;
+    StSplitProcessor p;
+    prepare (p, 512);
+    st::pumpMessages (0.05);
+    p.addListener (&host);
+    TestPlugin::saves = 0;
+    setChains (p, { { 0.5f, 0 }, { 2.0f, 0 } }, { { 1.5f, 0 } });
+    int n = host.count();
+    check (n == 0, "a session with plug-ins in it: the host isn't told of a change (" + juce::String (n) + ")");
+    juce::MemoryBlock mb;
+    for (int i = 0; i < 2; ++i)
+    {
+        const int before = TestPlugin::saves;
+        p.getStateInformation (mb);
+        n = host.count();
+        check (n == 0 && TestPlugin::saves > before, "nor when it saves, whatever they save by then (" + juce::String (n) + ")");
+    }
+    p.getChains().setSlotBypassed (uidOf (0, 0), true);
+    n = host.count();
+    check (n == 1, "of a plug-in that is switched off it is, once (" + juce::String (n) + ")");
+    p.undoLastStep();
+    n = host.count();
+    check (n == 1, "and of undo (" + juce::String (n) + ")");
+    p.getChains().removeSlot (uidOf (0, 1));
+    n = host.count();
+    check (n == 1, "and of one that is taken out (" + juce::String (n) + ")");
+    p.removeListener (&host);
+    TestPlugin::saves = -1;
+}
+
 void testCost()
 {
     for (int block : { 64, 512 })
@@ -694,6 +740,7 @@ int runTapTests()
     testHistoryRecipe();
     testSlotPeaks();
     testAllocations();
+    testHostNotice();
     testCost();
     return failures;
 }

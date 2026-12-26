@@ -427,7 +427,8 @@ void ChainHost::flushSlot (Slot& s)
     s.instance->getStateInformation (mb);
     s.stateChanged = false;
     const IgnoreTreeChanges ignore (*this);
-    tree.setProperty (stateProp, mb.toBase64Encoding(), nullptr);
+    // (written after a restore and while the host saves, too: it must not ask to save again for that)
+    st::ProcessorBase::changeQuietly (apvts, [&] { tree.setProperty (stateProp, mb.toBase64Encoding(), nullptr); });
 }
 
 void ChainHost::flushStates (bool onlyChanged)
@@ -538,7 +539,7 @@ void ChainHost::reconcile (bool fullReload)
             {
                 uid = juce::Uuid().toString();
                 const IgnoreTreeChanges ignore (*this);
-                slotTree.setProperty (uidProp, uid, nullptr);
+                st::ProcessorBase::changeQuietly (apvts, [&] { slotTree.setProperty (uidProp, uid, nullptr); });
             }
 
             juce::PluginDescription desc;
