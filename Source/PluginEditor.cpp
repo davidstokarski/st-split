@@ -266,7 +266,7 @@ void StSplitEditor::drawBackdrop (juce::Graphics& g)
     {
         backdropScale = wanted;
         backdrop = juce::Image (juce::Image::RGB, juce::jmax (1, juce::roundToInt (full.getWidth() * wanted)),
-                                juce::jmax (1, juce::roundToInt (full.getHeight() * wanted)), false);
+                                juce::jmax (1, juce::roundToInt (full.getHeight() * wanted)), true);   // (its last row may be half covered)
         {
             juce::Graphics bg (backdrop);
             bg.addTransform (juce::AffineTransform::scale (wanted));
