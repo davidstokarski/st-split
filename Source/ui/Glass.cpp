@@ -4,11 +4,12 @@ namespace stsplit
 {
 
 GlassPane::GlassPane (GlassBackground& b, float r, float s)
-    : background (b), frost (b.getGlassScene(), [&b, s] (juce::Graphics& g, juce::Rectangle<int> area) { if (s <= 0.0f) b.paintGlassBackdrop (g, area); }),
+    : background (b), frost (b.getGlassScene(), [&b] (juce::Graphics& g, juce::Rectangle<int> area) { b.paintGlassBackdrop (g, area); }),
       radius (r), shade (s)
 {
     setInterceptsMouseClicks (false, false);
     frost.setRadius (radius);
+    frost.setBackdropStandsStill (true);
     addAndMakeVisible (frost);
     if (shade > 0.0f)
     {
@@ -16,14 +17,7 @@ GlassPane::GlassPane (GlassBackground& b, float r, float s)
         frost.setBehindPainter ([this] (juce::Graphics& g)
         {
             auto& scene = background.getGlassScene();
-            behind.draw (g, scene.getLocalArea (&frost, frost.getLocalBounds()), seen, [this, &scene] (juce::Graphics& small)
-            {
-                {
-                    const juce::Graphics::ScopedSaveState state (small);
-                    background.paintGlassBackdrop (small, small.getClipBounds());
-                }
-                scene.paint (small);
-            });
+            behind.draw (g, scene.getLocalArea (&frost, frost.getLocalBounds()), seen, [&scene] (juce::Graphics& small) { scene.paint (small); });
         });
         clock.emplace (*this, [this] (double)
         {

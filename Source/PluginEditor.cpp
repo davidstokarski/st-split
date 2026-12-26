@@ -253,11 +253,8 @@ void StSplitEditor::paintBackground (juce::Graphics& g, juce::Rectangle<int>)
 
 void StSplitEditor::paintGlassBackdrop (juce::Graphics& g, juce::Rectangle<int>)
 {
-    backdropBehindGlass.draw (g, display.getLocalBounds(), 0, [this] (juce::Graphics& p)
-    {
-        p.addTransform (juce::AffineTransform::translation ((float) -display.getX(), (float) -display.getY()));
-        drawBackdrop (p);
-    });
+    g.addTransform (juce::AffineTransform::translation ((float) -display.getX(), (float) -display.getY()));
+    drawBackdrop (g);
 }
 
 void StSplitEditor::drawBackdrop (juce::Graphics& g)
