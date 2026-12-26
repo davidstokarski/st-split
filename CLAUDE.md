@@ -42,7 +42,9 @@ Plugin-specific notes:
   (`scanner/Main.cpp`, embedded in each bundle's `Contents/Helpers` by CMake before JUCE re-signs and installs),
   one process per bundle, so a plug-in that crashes while being listed can't take the DAW down. Never add an
   in-process fallback: that crashed Logic (a VST3 crashed in its initialisers on our scan thread). ST Split never
-  lists itself.
+  lists itself. `getScannerState()` says why it can't scan (on Windows people copy only the file inside the bundle, or
+  antivirus software removes or blocks the helper); the empty browser shows what to do (`noteForEmptyList`). Every scan starts
+  the helper without work first (exit code 1): a bundle nobody could look into must never be marked as broken.
 - Look: the family's silk style (`Theme::Style::silk`, same neutral graphite as ST Sat / ST EQ, white logo, no tinted
   backdrop). Low is warm white, High purple, the bands between them in between (`getBandColour`), and every control of a band
   uses that band's colour. Red is only for plug-ins that aren't installed. Tokens in `Source/ui/Style.cpp::applyTheme`; `GlassPane` (`Source/ui/Glass.*`) is
@@ -70,6 +72,8 @@ Plugin-specific notes:
 - Verify: `StSplitPluginTests` (engine null tests, Apple AU + ST Sat VST3 hosting, undo, state, A/B, block sizes,
   Add plug-in in every band, several splits: `--splits`),
   `StSplitPluginTests --snapshot <dir>` (look at the PNGs), `auval -v aufx Stsp StAu`.
+  Broken installations, a blocked scanner, closing the DAW during a scan: `--scan` (only touches a temporary folder; on Windows it
+  also scans with the built bundle in a host, with a real click).
   Old sessions: `--state-compat` (states, presets and audio of the released binaries, `tests/fixtures/README.md`; part of
   the normal run). Analyser taps and slot meters: `--taps`.
   After touching `Source/host`: `--splits` in a build with `-fsanitize=thread` (it restores sessions on another thread and closes

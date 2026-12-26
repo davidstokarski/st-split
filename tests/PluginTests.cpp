@@ -239,6 +239,7 @@ int uiTests (const juce::PluginDescription& effect);   // UiTests.cpp; returns t
 int runStateCompat();   // StateCompat.cpp
 int runTapTests();      // TapTests.cpp
 int runSplitTests (const juce::PluginDescription& effect, const juce::PluginDescription& other);   // SplitTests.cpp
+int runScanTests (const juce::File& builtBinary, const juce::File& effect);   // ScanTests.cpp
 
 static int runTests()
 {
@@ -334,7 +335,7 @@ static int runTests()
             crasher.replaceWithText ("@exit -1073741819\r\n");   // what a process that hit an access violation returns
            #else
             auto crasher = juce::File::createTempFile (".sh");
-            crasher.replaceWithText ("#!/bin/sh\nkill -SEGV $$\n");
+            crasher.replaceWithText ("#!/bin/sh\nkill -SEGV $$\n", false, false, "\n");   // (by default it writes \r\n)
            #endif
             crasher.setExecutePermission (true);
             PluginCatalog::setScannerExecutable (crasher);
@@ -569,6 +570,7 @@ static int runTests()
     failures += runSplitTests (*delay, *limiter);
     failures += runTapTests();
     failures += runStateCompat();
+    failures += runScanTests (juce::File (STSPLIT_BINARY), testVst3());   // last: it changes where the scanner looks
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURES") << "\n";
     return failures == 0 ? 0 : 1;
 }
@@ -739,6 +741,11 @@ int main (int argc, char** argv)
     {
         juce::ScopedJuceInitialiser_GUI gui;
         return (args.contains ("--state-compat") ? runStateCompat() : runTapTests()) == 0 ? 0 : 1;
+    }
+    if (args.contains ("--scan"))
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        return runScanTests (juce::File (STSPLIT_BINARY), testVst3()) == 0 ? 0 : 1;
     }
     if (args.contains ("--splits"))
     {

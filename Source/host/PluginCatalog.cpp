@@ -20,48 +20,73 @@ namespace
         return p;
     }
 
+    juce::File& dataDirectoryOverride()
+    {
+        static juce::File f;
+        return f;
+    }
+
+    struct HelperRun
+    {
+        enum class End { exited, notStarted, cancelled, hung } end;
+        juce::uint32 exitCode = 0;
+    };
+
+    /** Runs the helper and waits for it, at most scanTimeoutSeconds. */
+    HelperRun runHelper (const juce::StringArray& arguments, const std::function<bool()>& shouldCancel)
+    {
+        juce::StringArray command (PluginCatalog::getScannerExecutable().getFullPathName());
+        command.addArray (arguments);
+        juce::ChildProcess child;
+        if (! child.start (command, 0)) return { HelperRun::End::notStarted };
+
+        const auto started = juce::Time::getMillisecondCounter();
+        while (child.isRunning())
+        {
+            const bool cancel = shouldCancel();
+            if (cancel || juce::Time::getMillisecondCounter() - started > (juce::uint32) PluginCatalog::scanTimeoutSeconds * 1000u)
+            {
+                child.kill();
+                return { cancel ? HelperRun::End::cancelled : HelperRun::End::hung };
+            }
+            juce::Thread::sleep (15);
+        }
+        return { HelperRun::End::exited, child.getExitCode() };
+    }
+
     /** Opens each VST3 bundle in the "ST Split Scanner" helper process (see scanner/Main.cpp). */
     struct OutOfProcessScanner : juce::KnownPluginList::CustomScanner
     {
+        explicit OutOfProcessScanner (std::function<void (const juce::String&)> f) : onNotOpened (std::move (f)) {}
+        const std::function<void (const juce::String&)> onNotOpened;
+
         bool findPluginTypesFor (juce::AudioPluginFormat& format, juce::OwnedArray<juce::PluginDescription>& result,
                                  const juce::String& fileOrIdentifier) override
         {
-            const auto helper = PluginCatalog::getScannerExecutable();
-            if (format.getName() != "VST3" || ! helper.existsAsFile())
-                return true;   // nothing found, but don't mark the bundle as broken
+            auto wasNotOpened = [&]   // says nothing about the bundle: don't mark it as broken, look at it next time
+            {
+                if (onNotOpened) onNotOpened (fileOrIdentifier);
+                return true;
+            };
+            if (format.getName() != "VST3" || ! PluginCatalog::getScannerExecutable().existsAsFile())
+                return wasNotOpened();
 
             juce::TemporaryFile out (".xml");
-            juce::ChildProcess child;
-            if (! child.start (juce::StringArray { helper.getFullPathName(), "--vst3", fileOrIdentifier,
-                                                   "--out", out.getFile().getFullPathName() }, 0))
-                return true;   // the host doesn't let us start processes: no VST3 scan, nothing blacklisted
+            // (JUCE's shouldExit() only knows thread pool jobs; the catalogue scans on a thread of its own)
+            const auto run = runHelper ({ "--vst3", fileOrIdentifier, "--out", out.getFile().getFullPathName() },
+                                        [this] { return shouldExit() || juce::Thread::currentThreadShouldExit(); });
+            if (run.end == HelperRun::End::notStarted || run.end == HelperRun::End::cancelled)
+                return wasNotOpened();
+            if (run.end == HelperRun::End::hung || (run.exitCode != 0 && run.exitCode != 2))
+                return false;      // hung, crashed or couldn't report: skip it from now on
 
-            const auto started = juce::Time::getMillisecondCounter();
-            while (child.isRunning())
+            const auto xml = juce::XmlDocument::parse (out.getFile());
+            if (xml == nullptr) return false;   // off Windows JUCE reports exit code 0 for a process that crashed
+            for (auto* e : xml->getChildIterator())
             {
-                if (shouldExit())
-                {
-                    child.kill();
-                    return true;   // cancelled: scanned again next time
-                }
-                if (juce::Time::getMillisecondCounter() - started > (juce::uint32) PluginCatalog::scanTimeoutSeconds * 1000u)
-                {
-                    child.kill();
-                    return false;  // hung: skip it from now on
-                }
-                juce::Thread::sleep (15);
+                auto d = std::make_unique<juce::PluginDescription>();
+                if (d->loadFromXml (*e)) result.add (d.release());
             }
-
-            const auto exitCode = child.getExitCode();
-            if (exitCode != 0 && exitCode != 2)
-                return false;      // crashed (or couldn't report): skip it from now on
-
-            if (auto xml = juce::XmlDocument::parse (out.getFile()))
-                for (auto* e : xml->getChildIterator())
-                {
-                    auto d = std::make_unique<juce::PluginDescription>();
-                    if (d->loadFromXml (*e)) result.add (d.release());
-                }
             return true;
         }
     };
@@ -70,10 +95,25 @@ namespace
 juce::File PluginCatalog::getScannerExecutable()
 {
     if (scannerOverride() != juce::File()) return scannerOverride();
-    return getScannerFor (juce::File::getSpecialLocation (juce::File::currentExecutableFile));
+    static const auto installFolders = juce::VST3PluginFormat().getDefaultLocationsToSearch();
+    return getScannerFor (juce::File::getSpecialLocation (juce::File::currentExecutableFile), installFolders);
 }
 
-juce::File PluginCatalog::getScannerFor (const juce::File& binary)
+PluginCatalog::ScannerState PluginCatalog::getScannerState() const
+{
+    const auto state = getScannerStateFor (juce::File::getSpecialLocation (juce::File::currentExecutableFile), getScannerExecutable());
+    return state == ScannerState::ready && scannerBlocked ? ScannerState::blocked : state;
+}
+
+PluginCatalog::ScannerState PluginCatalog::getScannerStateFor (const juce::File& binary, const juce::File& scanner)
+{
+    if (scanner.existsAsFile()) return ScannerState::ready;
+    // <name>.vst3/Contents/x86_64-win/<name>.vst3: on Windows the file has the name of the folder, and gets copied for it.
+    const bool inBundle = binary.getParentDirectory().getParentDirectory().getFileName() == "Contents";
+    return binary.hasFileExtension ("vst3") && ! inBundle ? ScannerState::binaryOnly : ScannerState::missing;
+}
+
+juce::File PluginCatalog::getScannerFor (const juce::File& binary, const juce::FileSearchPath& installFolders)
 {
    #if JUCE_WINDOWS
     const juce::String name ("ST Split Scanner.exe");
@@ -85,12 +125,16 @@ juce::File PluginCatalog::getScannerFor (const juce::File& binary)
     if (const auto beside = binary.getSiblingFile ("Helpers").getChildFile (name); beside.existsAsFile()) return beside;
    #endif
     // <bundle>/Contents/<MacOS | x86_64-win | x86_64-linux>/<binary>  ->  <bundle>/Contents/Helpers/<scanner>
-    return binary.getParentDirectory().getParentDirectory().getChildFile ("Helpers").getChildFile (name);
+    const auto own = binary.getParentDirectory().getParentDirectory().getChildFile ("Helpers").getChildFile (name);
+    if (! own.existsAsFile())
+        for (int i = 0; i < installFolders.getNumPaths(); ++i)
+            if (const auto f = installFolders[i].getChildFile ("ST Split.vst3/Contents/Helpers").getChildFile (name); f.existsAsFile()) return f;
+    return own;
 }
 
-std::unique_ptr<juce::KnownPluginList::CustomScanner> PluginCatalog::makeOutOfProcessScanner()
+std::unique_ptr<juce::KnownPluginList::CustomScanner> PluginCatalog::makeOutOfProcessScanner (std::function<void (const juce::String&)> onNotOpened)
 {
-    return std::make_unique<OutOfProcessScanner>();
+    return std::make_unique<OutOfProcessScanner> (std::move (onNotOpened));
 }
 
 void PluginCatalog::setScannerExecutable (const juce::File& f)
@@ -103,13 +147,18 @@ void PluginCatalog::setSearchPath (const juce::FileSearchPath& path)
     searchPathOverride() = path;
 }
 
+void PluginCatalog::setDataDirectory (const juce::File& f)
+{
+    dataDirectoryOverride() = f;
+}
+
 PluginCatalog::PluginCatalog() : juce::Thread ("ST Split plug-in scan")
 {
     juce::addDefaultFormatsToManager (formats);
     getDataDirectory().createDirectory();
     // Left by builds that scanned inside the host (it may name a bundle that only crashed because of that).
     getDataDirectory().getChildFile ("VST3 Scan In Progress.txt").deleteFile();
-    vst3List.setCustomScanner (makeOutOfProcessScanner());
+    vst3List.setCustomScanner (makeOutOfProcessScanner ([this] (const juce::String& bundle) { notOpened.add (bundle); }));
 
     if (auto xml = juce::XmlDocument::parse (vst3CacheFile()))
         vst3List.recreateFromXml (*xml);
@@ -128,6 +177,7 @@ PluginCatalog::~PluginCatalog()
 
 juce::File PluginCatalog::getDataDirectory()
 {
+    if (dataDirectoryOverride() != juce::File()) return dataDirectoryOverride();
     const auto support = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
                        #if JUCE_MAC
                         .getChildFile ("Application Support")
@@ -219,7 +269,22 @@ void PluginCatalog::run()
     juce::AudioPluginFormat* vst3 = nullptr;
     for (auto* f : formats.getFormats())
         if (f->getName() == "VST3") vst3 = f;
-    if (vst3 == nullptr || ! canScanVst3()) return;   // never open VST3s inside the host
+    if (vst3 == nullptr) return;
+    notOpened.clear();
+
+    // Never open VST3s inside the host: no helper, no scan. One that can't run (blocked by antivirus software or a
+    // company's rules) must not count as every plug-in crashing, so it is started without work first: exit code 1.
+    if (getScannerExecutable().existsAsFile())
+    {
+        const auto trial = runHelper ({}, [this] { return threadShouldExit(); });
+        if (trial.end == HelperRun::End::cancelled) return;
+        scannerBlocked = trial.end != HelperRun::End::exited || trial.exitCode != 1;
+    }
+    if (getScannerState() != ScannerState::ready)
+    {
+        sendChangeMessage();
+        return;
+    }
 
     {
         // Incremental: unchanged bundles already in the list are not opened again.
@@ -237,8 +302,8 @@ void PluginCatalog::run()
             if (! scanner.scanNextFile (true, name)) break;
             sendChangeMessage();
         }
-        for (auto& f : scanner.getFailedFiles())
-            vst3List.addToBlacklist (f);
+        for (auto& f : scanner.getFailedFiles())   // nothing usable inside: don't open it every time
+            if (! notOpened.contains (f)) vst3List.addToBlacklist (f);
     }
 
     // Drop entries whose bundle disappeared.

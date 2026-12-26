@@ -99,10 +99,34 @@ std::vector<PluginBrowser::Row> PluginBrowser::buildRows (const std::vector<juce
     return rows;
 }
 
+PluginBrowser::Note PluginBrowser::noteForEmptyList (PluginCatalog::ScannerState state, bool scanning, int numEffects)
+{
+    using State = PluginCatalog::ScannerState;
+    if (numEffects > 0) return { "No plug-ins match", {} };
+    switch (state)
+    {
+        case State::binaryOnly:
+            return { "ST Split is only partly installed",
+                     "Only the file inside the \"ST Split.vst3\" folder was copied. Delete that file, copy the whole folder instead "
+                     "(Install.cmd does both), then restart your DAW." };
+        case State::missing:
+            return { "ST Split is only partly installed",
+                     "\"ST Split Scanner\", the part that lists your VST3s, is missing. Install ST Split again, then restart your DAW. "
+                     "If it goes missing again, your antivirus program removes it: allow it there." };
+        case State::blocked:
+            return { "ST Split can't list your VST3s",
+                     "Something keeps \"ST Split Scanner\" from running, most likely your antivirus program. Allow it there, then click Rescan." };
+        case State::ready: break;
+    }
+    return { scanning ? "Looking for your plug-ins" + style::ellipsis() : juce::String ("No plug-ins found"), {} };
+}
+
 //==============================================================================
 struct PluginBrowser::List : juce::Component
 {
     std::vector<Row> rows;
+    Note note;   // shown without rows
+    static constexpr int noteHeight = 170;
     int highlight = -1, hoverRow = -1;
     std::function<void (const juce::PluginDescription&)> onChoose;
     static constexpr int rowHeight = 28, headerHeight = 25;
@@ -116,7 +140,7 @@ struct PluginBrowser::List : juce::Component
         return y;
     }
     int rowH (int i) const { return rows[(size_t) i].isHeader ? headerHeight : rowHeight; }
-    int totalHeight() const { return rows.empty() ? 0 : rowY ((int) rows.size()); }
+    int totalHeight() const { return rows.empty() ? noteHeight : rowY ((int) rows.size()); }
 
     int rowAt (int y) const
     {
@@ -194,9 +218,17 @@ struct PluginBrowser::List : juce::Component
 
         if (rows.empty())
         {
-            g.setFont (st::fonts::regular (12.5f));
-            g.setColour (t.textFaint);
-            g.drawText ("No plug-ins match", getLocalBounds().withHeight (60), juce::Justification::centred, false);
+            auto r = getLocalBounds().toFloat().withTrimmedTop (26.0f).reduced (24.0f, 0.0f);
+            const bool isHelp = note.text.isNotEmpty();
+            g.setFont (isHelp ? st::fonts::semibold (13.5f) : st::fonts::regular (12.5f));
+            g.setColour (isHelp ? t.text : t.textFaint);
+            g.drawText (note.title, r.removeFromTop (20.0f), juce::Justification::centred, true);
+
+            juce::AttributedString text;
+            text.setJustification (juce::Justification::centredTop);
+            text.setLineSpacing (3.0f);
+            text.append (note.text, st::fonts::medium (12.4f), t.textDim);
+            text.draw (g, r.withTrimmedTop (6.0f));
         }
     }
 
@@ -331,7 +363,9 @@ int PluginBrowser::getNumResults() const
 
 void PluginBrowser::refresh()
 {
-    list->setRows (buildRows (catalog.getEffects(), catalog.getRecent(), search.getText()));
+    const auto effects = catalog.getEffects();
+    list->note = noteForEmptyList (catalog.getScannerState(), catalog.isScanning(), (int) effects.size());
+    list->setRows (buildRows (effects, catalog.getRecent(), search.getText()));
     list->setSize (viewport.getMaximumVisibleWidth(), juce::jmax (1, list->totalHeight()));
     viewport.setViewPosition (0, 0);
 }
@@ -454,7 +488,7 @@ void PluginBrowser::paintOverChildren (juce::Graphics& g)
     else
     {
         status = countText();
-        if (! catalog.canScanVst3()) status << "  (VST3 scanning unavailable)";
+        if (catalog.getScannerState() != PluginCatalog::ScannerState::ready) status << "  (VST3 scanning unavailable)";
     }
     g.setFont (st::fonts::medium (12.4f));
     g.setColour (t.textFaint);

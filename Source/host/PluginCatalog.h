@@ -12,7 +12,8 @@ namespace stsplit
       bundles are looked at), but every bundle is opened by the "ST Split Scanner" helper in its own process
       (<plug-in bundle>/Contents/Helpers). A plug-in that crashes or hangs while being opened only takes the helper
       down and is skipped from then on; nothing unknown is ever loaded into the DAW just to list it. Without the
-      helper there is no VST3 scan at all (never an in-process fallback). Results are cached in
+      helper there is no VST3 scan at all (never an in-process fallback): getScannerState() says why, the browser
+      shows it. Results are cached in
       ~/Library/Application Support/Stokarski Studios/ST Split/ (Windows: %APPDATA%/Stokarski Studios/ST Split/,
       Linux: ~/.config/Stokarski Studios/ST Split/).
     - ST Split itself is never offered (no recursion).
@@ -45,19 +46,34 @@ public:
     bool needsInitialRefresh() const noexcept { return ! refreshedOnce; }
 
     bool isScanning() const noexcept { return isThreadRunning(); }
-    /** False when the scanner helper is missing (VST3s already in the cache are still offered). */
-    bool canScanVst3() const { return getScannerExecutable().existsAsFile(); }
+
+    /** Whether VST3s can be scanned, and if not, why (those already in the cache are still offered). */
+    enum class ScannerState
+    {
+        ready,
+        binaryOnly,   ///< only the .vst3 file from inside the bundle's folder was copied, so there is no helper (Windows)
+        missing,      ///< the bundle is there, the helper in it is not (deleted by antivirus software, for example)
+        blocked       ///< the helper is there, but something keeps it from running (known after a scan was tried)
+    };
+    ScannerState getScannerState() const;
+    /** The same for an ST Split binary and the helper found for it, without `blocked`. */
+    static ScannerState getScannerStateFor (const juce::File& binary, const juce::File& scanner);
 
     /** The helper that opens VST3 bundles out of process: next to the plug-in binary, or the override. */
     static juce::File getScannerExecutable();
-    /** Where the helper is for an ST Split binary (the file inside the bundle, or the standalone program). */
-    static juce::File getScannerFor (const juce::File& binary);
+    /** Where the helper is for an ST Split binary (the file inside the bundle, or the standalone program). If it isn't
+        there, the helper of a complete ST Split in one of `installFolders` does: a lone copy of the binary somewhere
+        else must not stop a proper installation from scanning. */
+    static juce::File getScannerFor (const juce::File& binary, const juce::FileSearchPath& installFolders = {});
     /** For tests and tools whose executable isn't inside an ST Split bundle. */
     static void setScannerExecutable (const juce::File&);
     /** For tests: scan these folders instead of the system's VST3 folders. */
     static void setSearchPath (const juce::FileSearchPath&);
-    /** The KnownPluginList scanner that opens VST3 bundles in the helper process (the catalogue installs one). */
-    static std::unique_ptr<juce::KnownPluginList::CustomScanner> makeOutOfProcessScanner();
+    /** For tests: keep the caches here instead of in the user's folder ({} = the user's). Set it before making a catalogue. */
+    static void setDataDirectory (const juce::File&);
+    /** The KnownPluginList scanner that opens VST3 bundles in the helper process (the catalogue installs one).
+        `onNotOpened` gets the bundles the helper never judged: it couldn't start, or the scan was cancelled. */
+    static std::unique_ptr<juce::KnownPluginList::CustomScanner> makeOutOfProcessScanner (std::function<void (const juce::String&)> onNotOpened = {});
     /** Seconds a bundle may take to open before the helper is killed and the bundle skipped. */
     static constexpr int scanTimeoutSeconds = 30;
     /** Name of the bundle being scanned (any thread). */
@@ -87,6 +103,9 @@ private:
     juce::StringArray recent;   // identifier strings, most recent first
     FormatPreference preference = hasAudioUnits ? FormatPreference::audioUnit : FormatPreference::vst3;
     bool preferenceChosen = false, refreshedOnce = false;
+
+    std::atomic<bool> scannerBlocked { false };
+    juce::StringArray notOpened;   // scan thread only: bundles of this scan that nobody looked into
 
     mutable juce::CriticalSection progressLock;
     juce::String progress;

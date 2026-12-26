@@ -10,7 +10,8 @@ namespace stsplit
     - Type to filter: every word must match the name, maker, format or category; names that start with the query
       rank first. Empty search: Recent, then every plug-in grouped by maker.
     - Up / Down move, Return inserts, Esc or a click outside closes; click or double-click a row to insert.
-    - The footer shows the VST3 scan (the list updates live while it runs) and has Rescan. */
+    - The footer shows the VST3 scan (the list updates live while it runs) and has Rescan.
+    - An empty list says why it is empty, and what to do if ST Split can't scan. */
 class PluginBrowser : public juce::Component, private juce::ChangeListener, private juce::TextEditor::Listener,
                       private juce::KeyListener, private juce::ComponentListener
 {
@@ -26,6 +27,10 @@ public:
     static std::vector<Row> buildRows (const std::vector<juce::PluginDescription>& effects,
                                        const std::vector<juce::PluginDescription>& recent,
                                        const juce::String& query);
+
+    /** What the list says when it has no rows (pure; tested). `numEffects`: plug-ins there are without a query. */
+    struct Note { juce::String title, text; };
+    static Note noteForEmptyList (PluginCatalog::ScannerState, bool scanning, int numEffects);
 
     /** Opens the browser in the editor that contains `anchor`, next to `anchorArea` (in anchor's coordinates).
         Only one browser is open at a time. */

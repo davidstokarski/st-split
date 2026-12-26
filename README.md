@@ -24,8 +24,9 @@ On macOS:
    It asks for your Mac password, which stays invisible while you type.
 3. Restart your DAW.
 
-On Windows (64-bit, VST3), extract the zip and run `Install.cmd`, or copy `ST Split.vst3` to
-`C:\Program Files\Common Files\VST3\`. The builds aren't code-signed yet: if Windows warns you, choose More info, then Run anyway.
+On Windows (64-bit, VST3), extract the zip and run `Install.cmd`, or copy the whole folder `ST Split.vst3` to
+`C:\Program Files\Common Files\VST3\`. (There is a file with the same name inside it: with that file alone ST Split loads but
+can't list your plug-ins, "VST3 scanning unavailable".) The builds aren't code-signed yet: if Windows warns you, choose More info, then Run anyway.
 
 On Linux (64-bit Intel / AMD, VST3; Ubuntu 22.04, Debian 12, Fedora 36 or newer), extract the archive and run `./install.sh`,
 or copy `ST Split.vst3` to `~/.vst3/`.
@@ -52,7 +53,8 @@ or copy `ST Split.vst3` to `~/.vst3/`.
   kept, so the session reopens correctly where it is installed.
 - Plug-in list: Audio Units are read from the system registry (instant, nothing is loaded); VST3s are scanned in
   the background, incrementally, each one in a separate helper process (`ST Split Scanner`, inside the plug-in
-  bundle): a plug-in that crashes or hangs while being listed is skipped and never affects your DAW. Format preference
+  bundle): a plug-in that crashes or hangs while being listed is skipped and never affects your DAW. If the helper is missing
+  or something such as antivirus software keeps it from running, the empty list says so and what to do. Format preference
   (AU / VST3 / both) and Rescan are in the gear menu. Cache: `~/Library/Application Support/Stokarski Studios/ST Split/`.
 
 ## Build
