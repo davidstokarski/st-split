@@ -1,11 +1,12 @@
 #include "SplitDisplay.h"
-#include "ColumnStroke.h"
 
 namespace stsplit
 {
 
 namespace
 {
+    constexpr float specMinDb = -84.0f;
+
     st::SpectrumAnalyzer::Options analyzerOptions()
     {
         st::SpectrumAnalyzer::Options o;
@@ -17,10 +18,10 @@ namespace
         o.attack = 0.55f;
         o.releaseDbPerSec = 34.0f;
         o.smoothingPasses = 3;
+        o.lowestShownDb = specMinDb - 8.0f;   // SpectrumRaster goes no lower
         return o;
     }
 
-    constexpr float specMinDb = -84.0f;
     constexpr float responseRangeDb = 30.0f;
     constexpr double momentaryHoldSeconds = 0.35;   // hold S / M longer than this = only while held
     const juce::StringArray slopeNames { "12 dB/oct", "24 dB/oct", "48 dB/oct" };
@@ -89,7 +90,8 @@ void SplitDisplay::setAnalyzerMode (AnalyzerMode m)
     if (! plain) { preSpectrum.clear(); postSpectrum.clear(); }
     changes.clear();   // its taps stand still while off: start from nothing
     raster.markDirty();
-    repaint();
+    spectrumTop = 0.0f;
+    repaintAll();
 }
 
 //==============================================================================
@@ -145,7 +147,7 @@ void SplitDisplay::followBands()
     }
     updatePlaces();
     raster.markDirty();
-    repaint();
+    repaintAll();
 }
 
 void SplitDisplay::updatePlaces()
@@ -325,6 +327,9 @@ void SplitDisplay::resized()
     for (int b = 0; b < numBands; ++b)
         handleY[(size_t) b].snap (yForLevel (level (b)));
     shownCurves.clear();
+    raster.markDirty();
+    spectrumTop = 0.0f;
+    repaintAll();
 }
 
 void SplitDisplay::rebuildResponses()
@@ -347,9 +352,8 @@ void SplitDisplay::rebuildResponses()
 void SplitDisplay::frame (double dt)
 {
     followBands();
-    bool changed = false;
-
-    bool newSpectrum = false;
+    bool changed = false;       // something in front of the analyser
+    bool newSpectrum = false;   // the analyser, or the bands' colours in it
     if (analyzerMode == AnalyzerMode::changes) newSpectrum = changes.update (dt);
     else if (analyzerMode != AnalyzerMode::off)
     {
@@ -367,7 +371,7 @@ void SplitDisplay::frame (double dt)
         selectAmt[i].setTarget (b == selected ? 1.0f : 0.0f);
         changed |= selectAmt[i].tick (dt, 10.0f);
         heardAmt[i].setTarget (isHeard (b) ? 1.0f : 0.0f);
-        newSpectrum |= heardAmt[i].tick (dt, 12.0f);
+        if (heardAmt[i].tick (dt, 12.0f)) changed = newSpectrum = true;
     }
 
     for (int i = 0; i < numSplits(); ++i)
@@ -377,7 +381,7 @@ void SplitDisplay::frame (double dt)
         xoverHover[(size_t) i].setTarget (on ? 1.0f : 0.0f);
         changed |= xoverHover[(size_t) i].tick (dt, 18.0f);
         xoverPos[(size_t) i].setTarget (proc.getCrossover (i));
-        newSpectrum |= xoverPos[(size_t) i].tick (dt, drag.target == Target::crossover || dragAxis == Axis::horizontal ? 80.0f : 20.0f);
+        if (xoverPos[(size_t) i].tick (dt, drag.target == Target::crossover || dragAxis == Axis::horizontal ? 80.0f : 20.0f)) changed = newSpectrum = true;
     }
 
     updatePlaces();
@@ -399,18 +403,33 @@ void SplitDisplay::frame (double dt)
         for (auto* s : { "level", "solo", "mute", "bypass" })
             state.add (proc.apvts.getRawParameterValue (ids::band (b, s))->load());
     for (int i = 0; i < numSplits(); ++i) state.add (proc.getCrossover (i));
-    for (auto v : { (float) hover.target, (float) hover.index, (float) drag.target, (float) dragAxis, hover.target == Target::addSplit ? addX : 0.0f }) state.add (v);
+    for (auto v : { (float) hover.target, (float) hover.index, (float) drag.target, (float) drag.index, (float) dragAxis, hover.target == Target::addSplit ? addX : 0.0f }) state.add (v);
     if (state != shownState) { shownState.swapWith (state); changed = true; }
 
-    if (newSpectrum) raster.markDirty();
     if (onFrame) onFrame (dt);
-    if (changed || newSpectrum) repaint();
+    if (changed) repaintAll();
+    if (newSpectrum && analyzerMode != AnalyzerMode::off)
+    {
+        // only from where the picture begins, or began, and as much more as the glass spreads it
+        constexpr float blur = 16.0f;
+        const float top = raster.update (spectrumLook(), spectrumLevels());
+        repaint (plot.withTop (juce::jmax (0.0f, juce::jmin (top, spectrumTop) - blur)).withBottom (floorY()).getSmallestIntegerContainer());
+        spectrumTop = top;
+        ++sceneVersion;
+    }
 }
 
 //==============================================================================
 void SplitDisplay::paint (juce::Graphics& g)
 {
-    paintScene (g);
+    drawSpectrum (g);
+    front.draw (g, *this, getLocalBounds(), frontVersion, [this] (juce::Graphics& p) { drawFront (p); });
+}
+
+void SplitDisplay::drawFront (juce::Graphics& g)
+{
+    drawResponses (g);
+    drawSplitLines (g);
     drawScale (g);
     drawLevelLine (g);
     drawHandles (g);
@@ -419,16 +438,8 @@ void SplitDisplay::paint (juce::Graphics& g)
     drawSplitTabs (g);
 }
 
-void SplitDisplay::paintScene (juce::Graphics& g)
+SpectrumRaster::Look SplitDisplay::spectrumLook() const
 {
-    drawSpectrum (g);
-    drawResponses (g);
-    drawSplitLines (g);
-}
-
-void SplitDisplay::drawSpectrum (juce::Graphics& g)
-{
-    if (analyzerMode == AnalyzerMode::off) return;
     const auto& t = st::Theme::get();
     SpectrumRaster::Look look;
     look.line = t.spectrum;
@@ -440,9 +451,18 @@ void SplitDisplay::drawSpectrum (juce::Graphics& g)
         look.strength[(size_t) b] = 0.3f + 0.7f * heardAmt[(size_t) b].current;
     }
     for (int i = 0; i < numSplits(); ++i) look.splits[(size_t) i] = getBandXRange (i).getEnd();
+    return look;
+}
 
-    if (analyzerMode == AnalyzerMode::changes) raster.draw (g, look, changes.getInputDb(), &changes.getOutputDb(), nullptr);
-    else raster.draw (g, look, postSpectrum.getLevelsDb(), nullptr, analyzerMode == AnalyzerMode::preAndPost ? &preSpectrum.getLevelsDb() : nullptr);
+SpectrumRaster::Levels SplitDisplay::spectrumLevels() const
+{
+    if (analyzerMode == AnalyzerMode::changes) return { &changes.getInputDb(), &changes.getOutputDb(), nullptr };
+    return { &postSpectrum.getLevelsDb(), nullptr, analyzerMode == AnalyzerMode::preAndPost ? &preSpectrum.getLevelsDb() : nullptr };
+}
+
+void SplitDisplay::drawSpectrum (juce::Graphics& g)
+{
+    if (analyzerMode != AnalyzerMode::off) raster.draw (g, spectrumLook(), spectrumLevels());
 }
 
 void SplitDisplay::drawResponses (juce::Graphics& g)
@@ -468,7 +488,14 @@ void SplitDisplay::drawResponses (juce::Graphics& g)
         responses.dirty = false;
         responses.image.clear (responses.image.getBounds());
         juce::Image::BitmapData bd (responses.image, juce::Image::BitmapData::readWrite);
-        std::vector<float> y ((size_t) w);
+        const raster::Canvas canvas (bd);
+        raster::Stroker stroker;
+        std::vector<float> y ((size_t) w), fade ((size_t) h);
+        for (int row = 0; row < h; ++row)   // thins out downwards
+        {
+            const float t = (float) row / (float) h;
+            fade[(size_t) row] = t < 0.3f ? 1.0f - 0.5f * t : juce::jmax (0.0f, 0.85f * (0.985f - t) / 0.685f);
+        }
         for (int b = 0; b < numBands; ++b)
         {
             for (int x = 0; x < w; ++x)
@@ -478,12 +505,8 @@ void SplitDisplay::drawResponses (juce::Graphics& g)
                 const auto& db = responses.db[(size_t) b];
                 y[(size_t) x] = scale * (above - Responses::height * (db[(size_t) k] + (db[(size_t) k + 1] - db[(size_t) k]) * (at - (float) k)) / responseRangeDb);
             }
-            const auto colour = colourOf (b);
-            raster::strokeColumns (bd, y, scale,
-                [&, a = responses.alpha[(size_t) b]] (int, float& r, float& gr, float& bl, float& al)
-                { r = colour.getFloatRed(); gr = colour.getFloatGreen(); bl = colour.getFloatBlue(); al = a; },
-                [h] (float row)   // thins out downwards
-                { const float t = row / (float) h; return t < 0.3f ? 1.0f - 0.5f * t : juce::jmax (0.0f, 0.85f * (0.985f - t) / 0.685f); });
+            const auto ink = colourOf (b).getARGB() | 0xff000000u;
+            stroker.draw (canvas, y, scale, fade, nullptr, [ink, alpha = responses.alpha[(size_t) b]] (int, juce::uint32& c, float& a) { c = ink; a = alpha; });
         }
     }
     g.setOpacity (1.0f);

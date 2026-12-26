@@ -297,10 +297,11 @@ PluginBrowser::PluginBrowser (PluginCatalog& c, GlassBackground& background, int
     catalog.addChangeListener (this);
     setWantsKeyboardFocus (true);
     addAndMakeVisible (glass);
+    addAndMakeVisible (sheet);
 
     closeButton.setMinimal (true);
     closeButton.onClick = [this] { close(); };
-    addAndMakeVisible (closeButton);
+    sheet.addAndMakeVisible (closeButton);
 
     search.setLookAndFeel (&searchLook());
     search.setFont (st::fonts::medium (13.4f));
@@ -313,7 +314,7 @@ PluginBrowser::PluginBrowser (PluginCatalog& c, GlassBackground& background, int
     search.setEscapeAndReturnKeysConsumed (true);
     search.addListener (this);
     search.addKeyListener (this);
-    addAndMakeVisible (search);
+    sheet.addAndMakeVisible (search);
 
     list = std::make_unique<List>();
     list->colour = colour;
@@ -322,13 +323,13 @@ PluginBrowser::PluginBrowser (PluginCatalog& c, GlassBackground& background, int
     viewport.setScrollBarsShown (true, false);
     viewport.setScrollBarThickness (7);
     viewport.setLookAndFeel (&searchLook());
-    viewport.setBufferedToImage (true);   // the analyser moves behind it all the time, the rows rarely change
-    addAndMakeVisible (viewport);
+    sheet.addAndMakeVisible (viewport);
 
-    rescan.onClick = [this] { catalog.rescanAll(); repaint (footer); };
+    rescan.onClick = [this] { catalog.rescanAll(); updateStatus(); };
     rescan.setFontHeight (12.8f);
-    addAndMakeVisible (rescan);
+    sheet.addAndMakeVisible (rescan);
     refresh();
+    updateStatus();
 }
 
 PluginBrowser::~PluginBrowser()
@@ -436,7 +437,7 @@ void PluginBrowser::changeListenerCallback (juce::ChangeBroadcaster*)
     search.setTextToShowWhenEmpty ("Search " + countText(), st::Theme::get().textFaint);
     search.repaint();
     refresh();
-    repaint (footer);
+    updateStatus();
 }
 
 juce::String PluginBrowser::countText() const
@@ -447,6 +448,7 @@ juce::String PluginBrowser::countText() const
 void PluginBrowser::resized()
 {
     glass.setGlassBounds (getPanelBounds());
+    sheet.setBounds (getLocalBounds());
     auto r = getPanelBounds();
     header = r.removeFromTop (45).withTrimmedLeft (19).withTrimmedRight (44).withTrimmedTop (8);
     closeButton.setBounds (juce::Rectangle<int> (24, 24).withCentre ({ r.getRight() - 24, header.getCentreY() }));
@@ -459,7 +461,7 @@ void PluginBrowser::resized()
     list->setSize (viewport.getMaximumVisibleWidth(), juce::jmax (1, list->totalHeight()));
 }
 
-void PluginBrowser::paintOverChildren (juce::Graphics& g)
+void PluginBrowser::paintTexts (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
 
@@ -479,8 +481,15 @@ void PluginBrowser::paintOverChildren (juce::Graphics& g)
     const float y = (float) footer.getY() - 0.5f, x0 = (float) getPanelBounds().getX(), x1 = (float) getPanelBounds().getRight();
     st::paint::fadedLine (g, { x0 + 16.0f, y }, { x1 - 16.0f, y }, juce::Colours::white.withAlpha (0.09f), 0.8f, 0.06f);
 
-    juce::String status;
-    if (catalog.isScanning())
+    g.setFont (st::fonts::medium (12.4f));
+    g.setColour (t.textFaint);
+    g.drawText (status, footer, juce::Justification::centredLeft, true);
+}
+
+void PluginBrowser::updateStatus()
+{
+    scanningShown = catalog.isScanning();
+    if (scanningShown)
     {
         const auto p = catalog.getScanProgress();
         status = "Scanning VST3" + (p.isNotEmpty() ? ": " + p : juce::String()) + style::ellipsis();
@@ -490,9 +499,7 @@ void PluginBrowser::paintOverChildren (juce::Graphics& g)
         status = countText();
         if (catalog.getScannerState() != PluginCatalog::ScannerState::ready) status << "  (VST3 scanning unavailable)";
     }
-    g.setFont (st::fonts::medium (12.4f));
-    g.setColour (t.textFaint);
-    g.drawText (status, footer, juce::Justification::centredLeft, true);
+    sheet.repaint (footer);
 }
 
 } // namespace stsplit

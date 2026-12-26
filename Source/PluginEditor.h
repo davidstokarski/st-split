@@ -34,6 +34,7 @@ public:
     stsplit::SplitDisplay& getDisplay() noexcept { return display; }
 
     juce::Component& getGlassScene() override { return display.getScene(); }
+    int getGlassSceneVersion() const override { return display.getSceneVersion(); }
     void paintGlassBackdrop (juce::Graphics&, juce::Rectangle<int> area) override;
 
 private:
@@ -51,6 +52,7 @@ private:
     int shownBands = 0, panelBands = 0;   // how many bands the racks and names, and the panel, were made for
     juce::Image backdrop;
     float backdropScale = 0.0f;
+    stsplit::GlassPicture backdropBehindGlass;
 
     void layout (juce::Rectangle<int> body) override;
     void paintBackground (juce::Graphics&, juce::Rectangle<int>) override;

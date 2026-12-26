@@ -1,6 +1,6 @@
 #pragma once
 #include "SpectrumRaster.h"
-#include "Style.h"
+#include "Glass.h"
 
 namespace stsplit
 {
@@ -30,7 +30,6 @@ public:
     std::function<void (int band)> onBandSelected;
     std::function<void (int band)> onAddPluginRequested;
     std::function<void (double dt)> onFrame;
-
     void setSelectedBand (int b) { selected = b; }
     /** The numbers are stored in sessions (uiState "analyzer"): only ever add at the end. */
     enum class AnalyzerMode { off, post, preAndPost, changes };
@@ -51,8 +50,11 @@ public:
     juce::Rectangle<int> getStackArea (int band, int stackHeight) const;
 
     /** The part that shows blurred through the glass: analyser, crossover curves, split lines. Never visible itself
-        (the display paints it), it only stands in for the display when a GlassPane looks behind itself. */
+        (the display paints it), it only stands in for the display when a GlassPane looks behind itself: it can only be painted
+        into one of those. */
     juce::Component& getScene() noexcept { return scene; }
+    /** Another number whenever the scene looks different. */
+    int getSceneVersion() const noexcept { return sceneVersion; }
 
     /** One display frame: levels, glides and lights move on by `dt` seconds. The frame clock calls it. */
     void frame (double dt);
@@ -78,6 +80,7 @@ private:
     ChangesAnalyzer changes;
     std::unique_ptr<StSplitProcessor::ChangesTap> changesTap;   // while the "Changes" view shows
     SpectrumRaster raster;
+    float spectrumTop = 0.0f;   // the analyser picture is empty above it, as last painted
     AnalyzerMode analyzerMode = AnalyzerMode::off;
     int selected = 0, hoverBand = -1;
     int numBands = kMinBands;   // as shown: followBands() keeps up with the processor
@@ -95,8 +98,13 @@ private:
     struct Scene : juce::Component
     {
         explicit Scene (SplitDisplay& d) : display (d) {}
-        void paint (juce::Graphics& g) override { display.paintScene (g); }
+        void paint (juce::Graphics& g) override
+        {
+            display.drawSpectrum (g);
+            still.draw (g, getLocalBounds(), display.frontVersion, [this] (juce::Graphics& p) { display.drawResponses (p); display.drawSplitLines (p); });
+        }
         SplitDisplay& display;
+        GlassPicture still;
     };
     Scene scene { *this };
 
@@ -131,6 +139,14 @@ private:
     double curvesRate = 0.0;
     juce::Array<float> shownCurves;   // what `responses` was made from
     juce::Array<float> shownState;   // the values drawn as text or switches, as last painted
+
+    /** Everything in front of the analyser. While nothing of it moves it is one picture, so that a frame of music draws the
+        analyser and nothing else. */
+    st::StillPicture<int> front;
+    int frontVersion = 0;
+    int sceneVersion = 0;
+    /** Anything but the levels in the analyser looks different. */
+    void repaintAll() { ++frontVersion; ++sceneVersion; repaint(); }
     std::unique_ptr<st::FrameClock> clock;
 
     static constexpr float minHz = 20.0f, maxHz = 20000.0f;
@@ -166,7 +182,7 @@ private:
     void endDrag();
     void selectBand (int band);
     void rebuildResponses();
-    void chainsChanged() override { repaint(); }
+    void chainsChanged() override { repaintAll(); }
     void showBandMenu (int band, float x);
     void showSplitMenu (int split);
     void promptLevel (int band);
@@ -174,7 +190,9 @@ private:
     void resetParam (juce::RangedAudioParameter&);
     void toggleBandFlag (int band, const char* suffix, bool exclusive);
 
-    void paintScene (juce::Graphics&);
+    void drawFront (juce::Graphics&);
+    SpectrumRaster::Look spectrumLook() const;
+    SpectrumRaster::Levels spectrumLevels() const;
     void drawSpectrum (juce::Graphics&);
     void drawResponses (juce::Graphics&);
     void drawSplitLines (juce::Graphics&);

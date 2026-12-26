@@ -19,8 +19,10 @@ public:
     const juce::String& getUid() const noexcept { return info.uid; }
     void setEditorOpen (bool b) { if (editorOpen != b) { editorOpen = b; repaint(); } }
     void setHasDivider (bool b) { if (divider != b) { divider = b; repaint(); } }
-    /** Moves the meter and the hover light; `peak` = the plug-in's output peak since the last frame (linear). */
-    void tick (double dt, float peak);
+    /** Moves the meter and the hover light; `peak` = the plug-in's output peak since the last frame (linear). Returns true
+        if the meter (getMeterArea) has to be painted again. */
+    bool tick (double dt, float peak);
+    juce::Rectangle<int> getMeterArea() const { return meterBox().expanded (1.5f).getSmallestIntegerContainer(); }
 
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
@@ -38,6 +40,20 @@ private:
     Part hoverPart = Part::none, downPart = Part::none;
     st::Animated hoverAmt;
     float meterDb = -100.0f, shownMeter = 0.0f;
+
+    /** What the row shows besides the level (`info` stays as it is: another state makes another row). It is kept as a
+        picture, because the analyser moves behind the row in every frame. */
+    struct Look
+    {
+        float hover;
+        Part hoverPart;
+        bool editorOpen, dragging, divider, forDragImage;
+        juce::Colour colour;
+        bool operator== (const Look&) const = default;
+    };
+    st::StillPicture<Look> still;
+    void paintRow (juce::Graphics&);
+    float strength() const { return dragging && ! forDragImage ? 0.35f : 1.0f; }
 
     juce::Rectangle<float> powerBox() const;
     juce::Rectangle<float> removeBox() const;
@@ -105,6 +121,9 @@ private:
     bool dropRefused = false;
     juce::StringArray openEditors;
     juce::OwnedArray<InsertSlot> slots;
+    struct AddLook { float hover; bool first; bool operator== (const AddLook&) const = default; };
+    st::StillPicture<AddLook> addRow;
+    void paintAddRow (juce::Graphics&, juce::Rectangle<float> row);
 
     int numRows() const { return juce::jmin (kMaxSlots, slots.size() + 1); }
     float currentRowHeight() const { return juce::jmin (rowHeight, (maxHeight - 2.0f * padding) / (float) numRows()); }

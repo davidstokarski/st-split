@@ -5,6 +5,7 @@
 #include "ui/PluginBrowser.h"
 #include <st_shell/testing/st_test_app.h>
 #include <st_shell/testing/st_gestures.h>
+#include <st_shell/testing/st_load.h>
 
 using namespace stsplit;
 
@@ -237,6 +238,7 @@ int uiTests (const juce::PluginDescription& effect);   // UiTests.cpp; returns t
 
 //==============================================================================
 int runStateCompat();   // StateCompat.cpp
+int runDisplayTests (const juce::PluginDescription& effect);   // DisplayTests.cpp
 int runTapTests();      // TapTests.cpp
 int runSplitTests (const juce::PluginDescription& effect, const juce::PluginDescription& other);   // SplitTests.cpp
 int runScanTests (const juce::File& builtBinary, const juce::File& effect);   // ScanTests.cpp
@@ -569,6 +571,7 @@ static int runTests()
     failures += uiTests (*delay);
     failures += runSplitTests (*delay, *limiter);
     failures += runTapTests();
+    failures += runDisplayTests (*delay);
     failures += runStateCompat();
     failures += runScanTests (juce::File (STSPLIT_BINARY), testVst3());   // last: it changes where the scanner looks
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURES") << "\n";
@@ -735,12 +738,31 @@ int runVideoRender (int argc, char** argv);   // VideoRender.cpp
 int main (int argc, char** argv)
 {
     juce::StringArray args (argv + 1, argc - 1);
+    if (args.contains ("--load"))
+    {
+        // processor time while it plays, as a DAW's meter shows it (options: st_load.h)
+        juce::ScopedJuceInitialiser_GUI gui;
+        StSplitProcessor p;
+        auto add = [&p] (int band, int index, const char* effect) { if (auto d = findTestEffect (effect)) p.getChains().addPlugin (band, index, *d); };
+        return st::runLoadTool (p, args, {
+            { "chains", [&] { add (0, 0, "nbeq"); add (0, 1, "lmtr"); add (1, 0, "dist"); add (1, 1, "dely"); p.getChains().handlePendingChanges(); } },
+            { "browser", [&p]   // once the window is there
+              {
+                  juce::Timer::callAfterDelay (400, [&p] { if (auto* e = dynamic_cast<StSplitEditor*> (p.getActiveEditor())) e->getStack (1).showAddMenu (0, nullptr); });
+              } } });
+    }
     if (args.contains ("--video"))
         return runVideoRender (argc, argv);
     if (args.contains ("--state-compat") || args.contains ("--taps"))
     {
         juce::ScopedJuceInitialiser_GUI gui;
         return (args.contains ("--state-compat") ? runStateCompat() : runTapTests()) == 0 ? 0 : 1;
+    }
+    if (args.contains ("--display"))
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        const auto delay = findTestEffect ("dely");
+        return delay && runDisplayTests (*delay) == 0 ? 0 : 1;
     }
     if (args.contains ("--scan"))
     {

@@ -49,21 +49,30 @@ InsertSlot::Part InsertSlot::partAt (juce::Point<float> p) const
     return Part::body;
 }
 
-void InsertSlot::tick (double dt, float peak)
+bool InsertSlot::tick (double dt, float peak)
 {
     hoverAmt.setTarget (isMouseOver (true) && ! dragging ? 1.0f : 0.0f);
     if (hoverAmt.tick (dt, 18.0f)) repaint();
 
     meterDb = juce::jmax (-100.0f, meterDb - meterFallDb * (float) dt, isRunning() ? juce::Decibels::gainToDecibels (peak, -100.0f) : -100.0f);
     const float v = juce::jlimit (0.0f, 1.0f, (meterDb - meterMinDb) / -meterMinDb);
-    if (std::abs (v - shownMeter) * meterBox().getWidth() > 0.2f || (v <= 0.0f && shownMeter > 0.0f))
-    {
-        shownMeter = v;
-        repaint (meterBox().expanded (1.5f).getSmallestIntegerContainer());
-    }
+    if (std::abs (v - shownMeter) * meterBox().getWidth() <= 0.2f && ! (v <= 0.0f && shownMeter > 0.0f)) return false;
+    shownMeter = v;
+    return true;
 }
 
 void InsertSlot::paint (juce::Graphics& g)
+{
+    still.draw (g, *this, getLocalBounds(), { hoverAmt.current, hoverPart, editorOpen, dragging, divider, forDragImage, stack.getColour() },
+                [this] (juce::Graphics& p) { paintRow (p); });
+
+    if (shownMeter <= 0.0f || ! isRunning() || (hoverAmt.current > 0.5f && ! forDragImage)) return;
+    const auto m = meterBox();
+    g.setColour (stack.getColour().withAlpha (0.88f * strength()));
+    g.fillRoundedRectangle (m.withWidth (juce::jmax (2.4f, m.getWidth() * shownMeter)), 1.2f);
+}
+
+void InsertSlot::paintRow (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
     const auto white = juce::Colours::white;
@@ -98,7 +107,7 @@ void InsertSlot::paint (juce::Graphics& g)
         g.fillRoundedRectangle (light, 6.4f);
     }
 
-    const float seen = dragging && ! forDragImage ? 0.35f : 1.0f;
+    const float seen = strength();
     const bool hotPower = hoverPart == Part::power, hotRemove = hoverPart == Part::remove;
     const auto off = t.textFaint.interpolatedWith (t.bg1, 0.2f);
     const auto powerInk = failed ? t.danger : info.bypassed || loading ? (hotPower ? t.text : off) : colour.interpolatedWith (white, hotPower ? 0.45f : 0.1f);
@@ -131,11 +140,6 @@ void InsertSlot::paint (juce::Graphics& g)
         const auto m = meterBox();
         g.setColour (juce::Colours::black.withAlpha (0.42f * seen));
         g.fillRoundedRectangle (m, 1.2f);
-        if (shownMeter > 0.0f)
-        {
-            g.setColour (colour.withAlpha (0.88f * seen));
-            g.fillRoundedRectangle (m.withWidth (juce::jmax (2.4f, m.getWidth() * shownMeter)), 1.2f);
-        }
     }
 
     auto name = info.name;
@@ -248,7 +252,11 @@ void InsertStack::tick (double dt)
     addAmt.setTarget (addHover ? 1.0f : 0.0f);
     if (addAmt.tick (dt, 18.0f)) repaint();
 
-    for (auto* s : slots) s->tick (dt, proc.getChains().readSlotPeak (s->getUid()));
+    // the meters that moved, in one go: a few tiny areas cost the system more than one around them
+    juce::Rectangle<int> meters;
+    for (auto* s : slots)
+        if (s->tick (dt, proc.getChains().readSlotPeak (s->getUid()))) meters = meters.getUnion (s->getMeterArea() + s->getPosition());
+    if (! meters.isEmpty()) repaint (meters);
 }
 
 void InsertStack::setOpenEditors (const juce::StringArray& uids)
@@ -329,8 +337,13 @@ bool InsertStack::hitTest (int x, int y)
 void InsertStack::paint (juce::Graphics& g)
 {
     if (! showsAddSlot()) return;
+    const auto row = slotBounds (slots.size());
+    addRow.draw (g, *this, row, { addAmt.current, slots.isEmpty() }, [&] (juce::Graphics& p) { paintAddRow (p, row.toFloat()); });
+}
+
+void InsertStack::paintAddRow (juce::Graphics& g, juce::Rectangle<float> row)
+{
     const auto& t = st::Theme::get();
-    const auto row = slotBounds (slots.size()).toFloat();
     const float hover = addAmt.current;
     if (! slots.isEmpty())
     {

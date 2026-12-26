@@ -63,14 +63,19 @@ Plugin-specific notes:
   released versions did. Changes compares what goes into the plug-ins with what comes out (`ChangesAnalyzer`, the same span
   of samples from both taps): grey body = input, solid in the band's colour = added, dotted = taken away.
 - UI: `Source/ui/SplitDisplay.*` (display + gestures), `Source/ui/SpectrumRaster.*` (the analyser picture, written pixel by
-  pixel; `ColumnStroke.h` draws curves the same way: stroking wide paths was the most expensive part of a frame),
+  pixel; `ColumnStroke.h` draws curves the same way: stroking wide paths was the most expensive part of a frame. It only
+  writes what changes and has to look like `tests/PlainRaster.h`, which works out every pixel),
   `Source/ui/InsertStack.*` (the racks, drag & drop, meters), `Source/ui/BandPanel.*` (gliding band panel) with
   `Source/ui/BandKnob.*` (Mix with a value arc, Level as a tick dial with 0 dB straight up), `Source/ui/PluginWindow.*`
   (hosted editors; the editor closes them on `slotRemoved` before instances die), `Source/ui/PluginBrowser.*` (searchable
   plug-in browser for Add / Replace; `buildRows` is the tested search), `Source/ui/Footer.*`, `Source/PluginEditor.*` (places
   the racks over their columns and glides the panel every frame).
+- While music plays only the analyser may be drawn anew. What stands still is kept as pictures: the display's front
+  (`SplitDisplay::repaintAll` renews it: call that, not `repaint`, when anything but the levels changes), the rows of the racks,
+  the browser's sheet (`WindowPicture`), what lies behind the glass (`GlassPicture`). `--display` compares them with new ones;
+  `--load` measures (options: `st_load.h` in the shell).
 - Verify: `StSplitPluginTests` (engine null tests, Apple AU + ST Sat VST3 hosting, undo, state, A/B, block sizes,
-  Add plug-in in every band, several splits: `--splits`),
+  Add plug-in in every band, several splits: `--splits`, the display's pictures: `--display`),
   `StSplitPluginTests --snapshot <dir>` (look at the PNGs), `auval -v aufx Stsp StAu`.
   Broken installations, a blocked scanner, closing the DAW during a scan: `--scan` (only touches a temporary folder; on Windows it
   also scans with the built bundle in a host, with a real click).

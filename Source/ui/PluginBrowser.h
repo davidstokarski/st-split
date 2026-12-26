@@ -1,5 +1,6 @@
 #pragma once
 #include "Glass.h"
+#include "WindowPicture.h"
 
 namespace stsplit
 {
@@ -50,7 +51,6 @@ public:
     void close();
     static constexpr int panelWidth = 398, panelHeight = 432, margin = GlassPane::margin;
 
-    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     bool hitTest (int x, int y) override { return getPanelBounds().contains (x, y); }
@@ -66,12 +66,27 @@ private:
     const juce::Colour colour;
     const juce::String title, subtitle;
     GlassPane glass;
+    /** Everything on the glass, kept as a picture: the analyser moves behind it all the time. */
+    struct Sheet : juce::Component
+    {
+        explicit Sheet (PluginBrowser& b) : browser (b)
+        {
+            setInterceptsMouseClicks (false, true);
+            setCachedComponentImage (new WindowPicture (*this));
+        }
+        void paintOverChildren (juce::Graphics& g) override { browser.paintTexts (g); }
+        PluginBrowser& browser;
+    };
+    Sheet sheet { *this };
     juce::TextEditor search;
     juce::Viewport viewport;
     std::unique_ptr<List> list;
     st::FlatButton rescan { "Rescan", "Look for new or updated plug-ins" };
     st::IconButton closeButton { st::icons::Icon::close, "Close" };
     juce::Rectangle<int> header, footer;
+    juce::String status;             // the line at the bottom
+    bool scanningShown = false;
+    st::FrameClock statusClock { *this, [this] (double) { if (catalog.isScanning() != scanningShown) updateStatus(); }, 4.0 };   // (a scan's last message comes shortly before its end)
     juce::Component* watched = nullptr;
 
     void refresh();
@@ -82,6 +97,8 @@ private:
     void mouseDown (const juce::MouseEvent&) override;   // click outside (from the parent) closes
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     juce::String countText() const;
+    void updateStatus();
+    void paintTexts (juce::Graphics&);
     void textEditorTextChanged (juce::TextEditor&) override { refresh(); }
     void textEditorReturnKeyPressed (juce::TextEditor&) override { insertHighlighted(); }
     void textEditorEscapeKeyPressed (juce::TextEditor&) override { close(); }
