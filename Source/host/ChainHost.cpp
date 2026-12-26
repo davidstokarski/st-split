@@ -7,6 +7,8 @@ namespace stsplit
 //==============================================================================
 struct ChainHost::Slot : juce::AudioProcessorListener
 {
+    static constexpr int restMs = 250;           // without a change for so long, an edit has come to rest
+
     explicit Slot (ChainHost& h) : host (h) {}
     ~Slot() override
     {
@@ -24,6 +26,9 @@ struct ChainHost::Slot : juce::AudioProcessorListener
     int latency = 0, inChannels = 0, outChannels = 0, loadGeneration = 0;
     juce::AudioBuffer<float> scratch;
     std::atomic<bool> stateChanged { false };
+    std::atomic<bool> edited { false };          // by the user, and the host doesn't know yet
+    std::atomic<double> lastEdit { 0.0 };        // ms
+    std::atomic<int> held { -1 };                // the parameter the user has hold of
     std::atomic<float> peak { 0.0f };   // of the output, since the last readSlotPeak
 
     /** Audio thread. Retries only when readSlotPeak took the value at the same moment. */
@@ -33,8 +38,32 @@ struct ChainHost::Slot : juce::AudioProcessorListener
         while (p > current && ! peak.compare_exchange_weak (current, p, std::memory_order_relaxed)) {}
     }
 
-    // Called from any thread (often the audio thread for automation inside the plug-in): flags only.
-    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { stateChanged = true; }
+    void noteEdit()
+    {
+        lastEdit = juce::Time::getMillisecondCounterHiRes();
+        edited = true;
+        // (from another thread: the host's timer finds it)
+        if (juce::MessageManager::existsAndIsCurrentThread() && ! host.editsRest.isTimerRunning()) host.editsRest.startTimer (restMs);
+    }
+    /** The plug-in reports a change without saying that it is the user's. */
+    void noteReport()
+    {
+        stateChanged = true;
+        if (! juce::MessageManager::existsAndIsCurrentThread()) return;
+        bool byUser = false;
+        host.listeners.call ([&] (Listener& l) { byUser = byUser || l.isUserIn (uid); });
+        if (byUser) noteEdit();
+    }
+
+    // Called from any thread (often the audio thread for automation inside the plug-in): there, flags only.
+    void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int index) override { held = index; }
+    void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int) override { held = -1; }
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int index, float) override
+    {
+        if (held != index) return noteReport();
+        stateChanged = true;
+        noteEdit();
+    }
     void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& d) override
     {
         if (d.latencyChanged)
@@ -43,7 +72,7 @@ struct ChainHost::Slot : juce::AudioProcessorListener
             host.triggerAsyncUpdate();
         }
         if (d.parameterInfoChanged || d.programChanged || d.nonParameterStateChanged)
-            stateChanged = true;
+            noteReport();
     }
 };
 
@@ -427,8 +456,11 @@ void ChainHost::flushSlot (Slot& s)
     s.instance->getStateInformation (mb);
     s.stateChanged = false;
     const IgnoreTreeChanges ignore (*this);
-    // (written after a restore and while the host saves, too: it must not ask to save again for that)
-    st::ProcessorBase::changeQuietly (apvts, [&] { tree.setProperty (stateProp, mb.toBase64Encoding(), nullptr); });
+    const auto write = [&] { tree.setProperty (stateProp, mb.toBase64Encoding(), nullptr); };
+    // Quietly unless the user has changed something: this is also written after a restore and while the host saves, and it must not
+    // ask to save again for that.
+    if (s.edited.exchange (false)) write();
+    else st::ProcessorBase::changeQuietly (apvts, write);
 }
 
 void ChainHost::flushStates (bool onlyChanged)
@@ -436,8 +468,26 @@ void ChainHost::flushStates (bool onlyChanged)
     JUCE_ASSERT_MESSAGE_THREAD
     for (auto& band : bands)
         for (auto& s : band)
-            if (! onlyChanged || s->stateChanged.load())
+            if (! onlyChanged || (s->stateChanged.load() && ! s->edited.load()))   // (edits have a time of their own)
                 flushSlot (*s);
+}
+
+/** Writes the states of the plug-ins the user has changed something in, each when that has come to rest. */
+void ChainHost::flushEdits()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    double next = 0.0;
+    for (auto& band : bands)
+        for (auto& s : band)
+        {
+            if (! s->edited.load()) continue;
+            const double left = s->lastEdit.load() + Slot::restMs - now;
+            if (left <= 0.0) flushSlot (*s);
+            else next = next > 0.0 ? juce::jmin (next, left) : left;
+        }
+    if (next > 0.0) editsRest.startTimer (juce::jmax (1, juce::roundToInt (next)));
+    else editsRest.stopTimer();
 }
 
 //==============================================================================
@@ -554,7 +604,11 @@ void ChainHost::reconcile (bool fullReload)
                 pool.erase (it);
                 if (fullReload)
                 {
-                    if (slot->status == Status::ready) applySavedState (*slot, slotTree);
+                    if (slot->status == Status::ready)
+                    {
+                        applySavedState (*slot, slotTree);
+                        slot->edited = false;   // what was changed before is gone, and what it has just reported is no edit
+                    }
                     else if (slot->status == Status::failed) toLoad.emplace_back (slot.get(), slotTree);
                 }
             }

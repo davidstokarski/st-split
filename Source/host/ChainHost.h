@@ -19,6 +19,11 @@ namespace stsplit
     into the tree when the host saves, before a slot is removed, and about once a second for plug-ins that reported
     changes.
 
+    The host is told of what the user changes in a plug-in, once it has come to rest, and of nothing else that happens in there. An
+    edit is a parameter that changes while the plug-in says the user holds it (its gesture), or anything it reports while the
+    user is at work in its window (Listener::isUserIn), such as a preset that is picked there. The state of such a plug-in is
+    written as an edit, and the shell tells the host if it is another one than before; all others are written quietly.
+
     Adding or removing a split moves whole BANDs up or down (insertBand / removeBand), so their plug-ins keep running.
     The parameters move with them: AudioScope::canTakeSettings keeps the audio thread on its previous settings from the
     first change of such an edit (or its undo) until the chains are in their new places, so both arrive in the same block.
@@ -108,6 +113,9 @@ public:
         virtual void chainsChanged() {}
         /** Called just before a slot's instance is destroyed: drop its editor now. */
         virtual void slotRemoved (const juce::String& uid) { juce::ignoreUnused (uid); }
+        /** Whether the user is clicking or typing in this plug-in's window right now: what it reports then is an edit. Asked
+            for each report of a plug-in that comes on the message thread, so it has to be quick. */
+        virtual bool isUserIn (const juce::String& uid) const { juce::ignoreUnused (uid); return false; }
     };
     void addListener (Listener* l)    { listeners.add (l); }
     void removeListener (Listener* l) { listeners.remove (l); }
@@ -201,6 +209,7 @@ private:
     void prepareInstance (Slot&);
     void applySavedState (Slot&, const juce::ValueTree& slotTree);
     void flushSlot (Slot&);
+    void flushEdits();
     Slot* findSlot (const juce::String& uid) const;
     void publish (bool bandsInPlace = false);
     void notifyChanged();
@@ -216,7 +225,12 @@ private:
     void holdSettings();
 
     void handleAsyncUpdate() override;
-    void timerCallback() override { flushStates (true); }
+    void timerCallback() override
+    {
+        flushEdits();
+        flushStates (true);
+    }
+    juce::TimedCallback editsRest { [this] { flushEdits(); } };   // sooner than the timer, while there are edits
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (ChainHost)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChainHost)

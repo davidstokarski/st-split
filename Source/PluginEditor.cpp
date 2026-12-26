@@ -239,6 +239,12 @@ void StSplitEditor::closePluginWindow (const juce::String& uid)
         updateOpenEditors();
 }
 
+bool StSplitEditor::isUserIn (const juce::String& uid) const
+{
+    const auto window = windows.find (uid);
+    return window != windows.end() && window->second->isUserAtWork();
+}
+
 void StSplitEditor::updateOpenEditors()
 {
     juce::StringArray open;

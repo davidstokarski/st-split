@@ -65,5 +65,6 @@ private:
     void addPluginTo (int band);
     void updateOpenEditors();
     void slotRemoved (const juce::String& uid) override { closePluginWindow (uid); }
+    bool isUserIn (const juce::String& uid) const override;
     void chainsChanged() override;
 };

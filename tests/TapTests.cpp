@@ -67,9 +67,21 @@ template <typename Fn> int allocationsIn (Fn&& fn)
 }
 
 //==============================================================================
-/** out = gain * in, `delay` samples later (reported as latency). */
+/** out = gain * in, `delay` samples later (reported as latency). Its knob changes nothing but what it saves. */
 struct TestPlugin : juce::AudioPluginInstance
 {
+    struct Knob : HostedParameter
+    {
+        std::atomic<float> value { 0.0f };
+        float getValue() const override { return value; }
+        void setValue (float v) override { value = v; }
+        float getDefaultValue() const override { return 0.0f; }
+        juce::String getName (int) const override { return "Knob"; }
+        juce::String getLabel() const override { return {}; }
+        float getValueForText (const juce::String& text) const override { return text.getFloatValue(); }
+        juce::String getParameterID() const override { return "knob"; }
+    };
+    Knob* knob = nullptr;
     float gain;
     int delay;
     juce::PluginDescription desc;
@@ -82,6 +94,9 @@ struct TestPlugin : juce::AudioPluginInstance
           gain (g), delay (n), desc (d)
     {
         setLatencySamples (delay);
+        auto k = std::make_unique<Knob>();
+        knob = k.get();
+        addHostedParameter (std::move (k));
     }
     void fillInPluginDescription (juce::PluginDescription& d) const override { d = desc; }
     void prepareToPlay (double, int) override
@@ -121,11 +136,16 @@ struct TestPlugin : juce::AudioPluginInstance
     void changeProgramName (int, const juce::String&) override {}
     void getStateInformation (juce::MemoryBlock& mb) override
     {
-        if (saves < 0) return;
-        const auto text = "state " + juce::String (++saves);
+        if (saves < 0 && juce::exactlyEqual (knob->getValue(), 0.0f)) return;
+        const auto text = "knob " + juce::String (knob->getValue()) + (saves < 0 ? juce::String() : " state " + juce::String (++saves));
         mb.replaceAll (text.toRawUTF8(), text.getNumBytesAsUTF8());
     }
-    void setStateInformation (const void*, int) override {}
+    /** Reports what it restores, as many plug-ins do. */
+    void setStateInformation (const void* data, int size) override
+    {
+        knob->setValueNotifyingHost (juce::String::fromUTF8 ((const char*) data, size).fromFirstOccurrenceOf ("knob ", false, false).getFloatValue());
+        updateHostDisplay (ChangeDetails().withProgramChanged (true).withNonParameterStateChanged (true));
+    }
 };
 
 /** "Files" are "<gain>:<latency>". */
@@ -650,15 +670,18 @@ void testAllocations()
 
 /** The settings of the plug-ins inside go into the state after a restore, and while the host saves: it must not ask to save again for
     that, but it must when a chain is changed. */
+/** A host that counts how often it is told that there is something to save. */
+struct Told : juce::AudioProcessorListener
+{
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& d) override { times += d.nonParameterStateChanged; }
+    int count (double seconds = 0.3) { st::pumpMessages (seconds); return std::exchange (times, 0); }
+    int times = 0;
+};
+
 void testHostNotice()
 {
-    struct Told : juce::AudioProcessorListener
-    {
-        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
-        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& d) override { times += d.nonParameterStateChanged; }
-        int count() { st::pumpMessages (0.3); return std::exchange (times, 0); }
-        int times = 0;
-    } host;
+    Told host;
     StSplitProcessor p;
     prepare (p, 512);
     st::pumpMessages (0.05);
@@ -684,6 +707,115 @@ void testHostNotice()
     p.getChains().removeSlot (uidOf (0, 1));
     n = host.count();
     check (n == 1, "and of one that is taken out (" + juce::String (n) + ")");
+    p.removeListener (&host);
+    TestPlugin::saves = -1;
+}
+
+/** What the user does in a hosted plug-in's window is an edit of the project; what the plug-in does by itself isn't. */
+void testHostedEdits()
+{
+    Told host;
+    StSplitProcessor p;
+    prepare (p, 512);
+    st::pumpMessages (0.05);
+    p.addListener (&host);
+    TestPlugin::saves = -1;
+    setChains (p, { { 0.5f, 0 }, { 2.0f, 0 } }, { { 1.5f, 0 } });
+    auto knobOf = [&p] (const juce::String& uid) { return dynamic_cast<TestPlugin*> (p.getChains().getInstance (uid))->knob; };
+    auto* knob = knobOf (uidOf (0, 0));
+    host.count();
+
+    knob->beginChangeGesture();
+    double before = juce::Time::getMillisecondCounterHiRes(), longest = 0.0;
+    for (int i = 1; i <= 30; ++i)
+    {
+        knob->setValueNotifyingHost ((float) i / 40.0f);
+        st::pumpMessages (0.04);
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        longest = juce::jmax (longest, now - std::exchange (before, now));
+    }
+    knob->endChangeGesture();
+    const int meanwhile = std::exchange (host.times, 0);
+    int n = host.count (0.8);
+    // (a computer that is busy may stand still for a moment: that looks like a rest)
+    check ((meanwhile == 0 || longest > 200.0) && n == 1, "a knob turned for 1.2 s in a plug-in: the host is told once, when it has come to rest (" + juce::String (meanwhile) + ", then " + juce::String (n) + ")");
+    n = host.count (1.2);
+    check (n == 0, "and not again (" + juce::String (n) + ")");
+    check (p.apvts.state.getChildWithName ("CHAINS").getChild (0).getChild (0)["state"].toString().isNotEmpty(), "the state holds it");
+
+    knob->beginChangeGesture();
+    knob->setValueNotifyingHost (0.9f);
+    knob->setValueNotifyingHost (0.75f);
+    knob->endChangeGesture();
+    n = host.count (0.8);
+    check (n == 0, "one that is back where it was is nothing to save (" + juce::String (n) + ")");
+
+    std::thread ([knob] { knob->beginChangeGesture(); knob->setValueNotifyingHost (0.5f); knob->endChangeGesture(); }).join();
+    n = host.count (1.6);
+    check (n == 1, "told as well if the plug-in says it on another thread (" + juce::String (n) + ")");
+
+    // What comes without a gesture: only the window knows whether it is the user
+    struct Window : ChainHost::Listener
+    {
+        bool isUserIn (const juce::String& uid) const override { return inUse && uid == uidOf (0, 0); }
+        bool inUse = false;
+    } window;
+    p.getChains().addListener (&window);
+    auto report = [&] (float value)
+    {
+        knob->setValueNotifyingHost (value);
+        p.getChains().getInstance (uidOf (0, 0))->updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true).withNonParameterStateChanged (true));
+    };
+    report (0.1f);
+    n = host.count (1.2);
+    check (n == 0, "what a plug-in changes by itself isn't told (" + juce::String (n) + ")");
+    window.inUse = true;
+    knobOf (uidOf (0, 1))->setValueNotifyingHost (0.3f);
+    n = host.count (1.2);
+    check (n == 0, "nor in one plug-in while the user is in another's window (" + juce::String (n) + ")");
+    report (0.2f);
+    n = host.count (0.8);
+    check (n == 1, "a preset picked in its window is, once (" + juce::String (n) + ")");
+
+    // From here on what a plug-in saves is another state each time, so whatever is written the wrong way is told
+    TestPlugin::saves = 0;
+    juce::MemoryBlock session;
+    p.getStateInformation (session);
+    n = host.count();
+    check (n == 0, "saving isn't told while the user is in a window (" + juce::String (n) + ")");
+    knob->beginChangeGesture();
+    knob->setValueNotifyingHost (0.6f);
+    knob->endChangeGesture();
+    p.setStateInformation (session.getData(), (int) session.getSize());
+    n = host.count (1.2);
+    check (n == 0 && std::abs (knobOf (uidOf (0, 0))->getValue() - 0.2f) < 1.0e-6f && knobOf (uidOf (0, 0)) == knob,
+           "nor a session restored into plug-ins that are there and report it, also right after an edit (" + juce::String (n) + ")");
+    window.inUse = false;
+
+    for (float bands : { 3.0f, 2.0f, 3.0f })     // the third band's plug-in is unloaded with it, and loaded again
+    {
+        setParam (p, ids::numBands, bands);
+        setParam (p, ids::mix, bands * 20.0f);
+        setParam (p, ids::band (0, "level"), bands);
+        setParam (p, ids::bypass, bands - 2.0f);
+        n = host.count (1.2);
+        check (n == 0, "nor ST Split's own parameters when the host moves them, " + juce::String (bands) + " bands (" + juce::String (n) + ")");
+        if (p.getChains().getNumSlots (1) == 0) continue;
+        p.getChains().moveSlot (uidOf (1, 0), 2, 0);
+        host.count();
+    }
+
+    knob->beginChangeGesture();
+    knob->setValueNotifyingHost (0.8f);
+    knob->endChangeGesture();
+    p.getStateInformation (session);
+    n = host.count (1.2);
+    check (n == 1, "an edit is told, and once, if the host saves before it has come to rest (" + juce::String (n) + ")");
+    p.getStateInformation (session);
+    n = host.count();
+    check (n == 0, "but not the next time it saves (" + juce::String (n) + ")");
+
+    p.getChains().removeListener (&window);
     p.removeListener (&host);
     TestPlugin::saves = -1;
 }
@@ -741,6 +873,7 @@ int runTapTests()
     testSlotPeaks();
     testAllocations();
     testHostNotice();
+    testHostedEdits();
     testCost();
     return failures;
 }
